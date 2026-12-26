@@ -20,7 +20,7 @@ docker compose up -d --build
 ```
 
 **With Portainer:** choose Stacks > Add stack > Repository, enter `https://github.com/MutantGravy/DockerVideoRoom`
-as the repository URL and `compose.yaml` as the Compose path, then deploy it. No environment variables are needed.
+as the repository URL, leave the Compose path as `docker-compose.yml`, and deploy it. No environment variables are needed.
 If you would rather build the image yourself, name it `video-streaming-room:latest` and paste `portainer-stack.yaml`
 into the web editor instead.
 
