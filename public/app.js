@@ -1,0 +1,873 @@
+import Hls from '/hls.js';
+
+const $ = (id) => document.getElementById(id);
+const video = $('video');
+const stage = $('stage');
+
+const el = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const icon = (name) => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  return svg;
+};
+const setIcon = (button, name, label) => {
+  button.querySelector('use').setAttribute('href', `#i-${name}`);
+  button.title = label;
+  button.setAttribute('aria-label', label);
+};
+const clock = (seconds) => {
+  const s = Math.max(0, Math.floor(seconds || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`;
+};
+
+let me = null;
+let videos = [];
+let playback = { videoId: null, playing: false, ended: false, position: 0, serverTime: 0 };
+let clockOffset = 0; // server clock minus this computer's clock
+
+// ---------- notices ----------
+
+let noticeTimer;
+function notice(text, stay = false) {
+  clearTimeout(noticeTimer);
+  $('notice').textContent = text;
+  $('notice').hidden = !text;
+  if (text && !stay) noticeTimer = setTimeout(() => ($('notice').hidden = true), 5000);
+}
+
+async function api(method, url, body) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body && JSON.stringify(body),
+    });
+  } catch {
+    throw Object.assign(new Error('Can’t reach the server. Check your connection and try again.'), { status: 0 });
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status, data });
+  return data;
+}
+
+// ---------- signing in and out ----------
+
+function showLogin() {
+  me = null;
+  disconnect();
+  loadVideo(null);
+  notice('');
+  $('room').hidden = true;
+  $('login').hidden = false;
+  showForm('login-form');
+  $('login-form').elements.username.focus();
+}
+
+function showRoom() {
+  $('login').hidden = true;
+  $('room').hidden = false;
+  connect();
+}
+
+const signInForms = ['login-form', 'invite-form', 'password-form'];
+function showForm(id) {
+  for (const f of signInForms) $(f).hidden = f !== id;
+  document.querySelectorAll('#login .error').forEach((p) => (p.textContent = ''));
+}
+function showInvite() {
+  showForm('invite-form');
+  $('invite-form').elements.code.focus();
+}
+
+function onSubmit(id, action) {
+  $(id).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const button = form.querySelector('.primary');
+    const error = form.querySelector('.error');
+    error.textContent = '';
+    button.disabled = true;
+    try {
+      await action(form.elements);
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+onSubmit('login-form', async ({ username, password }) => {
+  await api('POST', '/api/login', { username: username.value, password: password.value });
+  $('login-form').reset();
+  showRoom();
+});
+
+// An invite code is checked first, then swapped for a password of their own.
+onSubmit('invite-form', async ({ code }) => {
+  const { name } = await api('POST', '/api/invite', { code: code.value });
+  showForm('password-form');
+  $('invited-name').textContent = name;
+  $('password-form').elements.username.value = name;
+  $('password-form').elements.password.focus();
+});
+onSubmit('password-form', async ({ password, again }) => {
+  if (password.value !== again.value) throw new Error('The two passwords are different.');
+  await api('POST', '/api/invite', { code: $('invite-form').elements.code.value, password: password.value });
+  $('password-form').reset();
+  $('invite-form').reset();
+  showRoom();
+});
+$('have-code').addEventListener('click', showInvite);
+document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', showLogin));
+
+$('logout').addEventListener('click', async () => {
+  if (uploads.some((u) => u.active) && !$('logout').dataset.sure) {
+    $('logout').dataset.sure = '1';
+    notice('A video is still uploading. Press Sign out again to stop it and leave.');
+    setTimeout(() => delete $('logout').dataset.sure, 5000);
+    return;
+  }
+  for (const u of [...uploads]) u.cancel();
+  await api('POST', '/api/logout').catch(() => {});
+  showLogin();
+});
+
+// ---------- connection ----------
+
+let ws = null;
+let retry = 0;
+let retryTimer;
+let bestTrip = Infinity;
+
+function connect() {
+  clearTimeout(retryTimer);
+  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws = socket;
+  socket.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    handlers[msg.type]?.(msg);
+  };
+  socket.onclose = async () => {
+    if (ws !== socket) return;
+    ws = null;
+    try {
+      await api('GET', '/api/me');
+    } catch (err) {
+      if (err.status === 401) return showLogin();
+    }
+    if (ws || $('room').hidden) return;
+    notice('Connection lost. Reconnecting…', true);
+    retryTimer = setTimeout(connect, Math.min(10_000, 500 * 2 ** retry++));
+  };
+}
+
+function disconnect() {
+  clearTimeout(retryTimer);
+  const old = ws;
+  ws = null;
+  old?.close();
+}
+
+function send(msg) {
+  if (ws?.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(msg));
+  return true;
+}
+
+const ping = () => send({ type: 'ping', sent: performance.now() });
+setInterval(ping, 10_000);
+
+const handlers = {
+  welcome(msg) {
+    if (retry) notice('');
+    retry = 0;
+    me = msg.me;
+    // A first guess at the clock difference, refined by the pings below.
+    bestTrip = Infinity;
+    clockOffset = msg.playback.serverTime - Date.now();
+    for (let i = 0; i < 4; i++) setTimeout(ping, i * 250);
+    $('messages').replaceChildren();
+    lastMessage = null;
+    msg.chat.forEach((m) => addMessage(m, true));
+    $('messages').scrollTop = $('messages').scrollHeight;
+    handlers.people(msg);
+    videos = msg.videos;
+    playback = msg.playback;
+    renderPlaylist();
+    applyPlayback();
+  },
+  pong(msg) {
+    const trip = performance.now() - msg.sent;
+    // The quickest round trip gives the most accurate clock comparison.
+    if (trip > bestTrip * 1.5 + 5) return;
+    bestTrip = Math.min(bestTrip, trip);
+    clockOffset = msg.serverTime + trip / 2 - Date.now();
+  },
+  people(msg) {
+    const n = msg.people.length;
+    $('people').textContent = n === 1 ? 'Only you are here' : `${n} here: ${msg.people.join(', ')}`;
+    $('people').title = msg.people.join(', ');
+  },
+  playlist(msg) {
+    videos = msg.videos;
+    renderPlaylist();
+    renderControls();
+  },
+  progress(msg) {
+    const v = videos.find((x) => x.id === msg.id);
+    if (!v) return;
+    v.progress = msg.progress;
+    const detail = document.querySelector(`#playlist-items li[data-id="${v.id}"] .detail`);
+    if (detail) detail.textContent = describe(v);
+    renderControls();
+  },
+  playback(msg) {
+    playback = msg;
+    renderPlaylist();
+    applyPlayback();
+  },
+  chat(msg) {
+    addMessage(msg.message);
+  },
+  error(msg) {
+    notice(msg.text);
+  },
+};
+
+// ---------- keeping everyone at the same moment ----------
+
+const currentVideo = () => videos.find((v) => v.id === playback.videoId);
+let loadedId = null;
+let lastJump = 0;
+let scrubbing = false;
+
+function targetPosition() {
+  const passed = playback.playing ? (Date.now() + clockOffset - playback.serverTime) / 1000 : 0;
+  return Math.min(Math.max(0, playback.position + passed), currentVideo()?.duration ?? Infinity);
+}
+
+let hls = null;
+
+function loadVideo(id) {
+  loadedId = id;
+  hls?.destroy();
+  hls = null;
+  clearTracks();
+  const v = id && currentVideo();
+  const url = v && `/media/${id}/${v.file}`;
+  if (v && v.file.endsWith('.m3u8') && Hls.isSupported()) {
+    hls = new Hls({ startPosition: targetPosition(), maxBufferLength: 30, backBufferLength: 30 });
+    hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, applyAudioTrack);
+    hls.on(Hls.Events.ERROR, (_, data) => {
+      if (data.fatal) reloadSoon();
+    });
+    hls.loadSource(url);
+    hls.attachMedia(video);
+  } else {
+    if (url) video.src = url;
+    else video.removeAttribute('src');
+    video.load();
+  }
+  if (v) setUpTracks(v);
+}
+
+// Usually a dropped connection. Load the video again and catch up.
+function reloadSoon() {
+  const failed = loadedId;
+  setTimeout(() => {
+    if (!failed || loadedId !== failed) return;
+    loadedId = null;
+    applyPlayback();
+  }, 3000);
+}
+
+function applyPlayback() {
+  const id = playback.videoId;
+  if (id !== loadedId) {
+    loadVideo(id);
+  }
+  if (id) {
+    lastJump = 0;
+    keepInStep();
+  }
+  renderControls();
+}
+
+function keepInStep() {
+  if (!playback.videoId || $('room').hidden) return;
+  if (!playback.playing) {
+    if (!video.paused) video.pause();
+    video.playbackRate = 1;
+    if (video.readyState >= 1 && Math.abs(video.currentTime - targetPosition()) > 0.05 && !video.seeking) {
+      video.currentTime = targetPosition();
+    }
+    return;
+  }
+  if (video.readyState < 1) return startPlaying();
+  const behind = targetPosition() - video.currentTime;
+  if (Math.abs(behind) > 0.5) {
+    // Give a slow connection time to load before jumping again.
+    if (!video.seeking && Date.now() - lastJump > 4000) {
+      lastJump = Date.now();
+      video.currentTime = targetPosition();
+    }
+    video.playbackRate = 1;
+  } else {
+    // Small differences are closed by playing very slightly faster or slower.
+    video.playbackRate = Math.abs(behind) < 0.06 ? 1 : 1 + Math.max(-0.08, Math.min(0.08, behind * 0.2));
+  }
+  startPlaying();
+}
+
+function startPlaying() {
+  if (!video.paused || video.ended || targetPosition() >= (currentVideo()?.duration ?? Infinity)) return;
+  video.play().catch((err) => {
+    // Browsers only allow sound after a click, so start silently and offer it.
+    if (err.name !== 'NotAllowedError' || video.muted) return;
+    video.muted = true;
+    $('sound-on').hidden = false;
+    video.play().catch(() => {});
+    renderVolume();
+  });
+}
+
+video.addEventListener('loadedmetadata', () => {
+  lastJump = 0;
+  keepInStep();
+});
+video.addEventListener('waiting', () => ($('stage-wait').hidden = false));
+for (const type of ['playing', 'pause', 'emptied', 'seeked']) {
+  video.addEventListener(type, () => ($('stage-wait').hidden = true));
+}
+video.addEventListener('error', () => {
+  if (loadedId && !hls && video.getAttribute('src')) reloadSoon();
+});
+setInterval(keepInStep, 1000);
+setInterval(renderTime, 250);
+document.addEventListener('visibilitychange', keepInStep);
+
+// ---------- audio tracks and subtitles (each viewer chooses their own) ----------
+
+let pictures = null; // { fit, cues, base } for subtitles stored as pictures
+let subtitleRequest = 0;
+
+const languageName = (code) => {
+  try {
+    return new Intl.DisplayNames([navigator.language, 'en'], { type: 'language' }).of(code);
+  } catch {
+    return code;
+  }
+};
+function trackLabel(track, i) {
+  const parts = [track.language && languageName(track.language), track.title].filter(Boolean);
+  if (parts.length === 2 && parts[1].toLowerCase().includes(parts[0].toLowerCase())) parts.shift();
+  return (parts.join(', ') || `Track ${i + 1}`) + (track.forced && !/forced/i.test(track.title) ? ' (forced)' : '');
+}
+
+function clearTracks() {
+  subtitleRequest++;
+  pictures = null;
+  $('picture-subtitle').hidden = true;
+  video.querySelectorAll('track').forEach((t) => t.remove());
+  $('tracks').hidden = true;
+  $('tracks-toggle').hidden = true;
+  $('tracks-toggle').setAttribute('aria-expanded', false);
+}
+
+function setUpTracks(v) {
+  // A language picked once is used for later videos that have it too.
+  const option = (label, value) => new Option(label, value);
+  $('audio-track').replaceChildren(...v.audio.map((t, i) => option(trackLabel(t, i), i)));
+  const heard = v.audio.findIndex((t) => t.language && t.language === localStorage.getItem('audio-language'));
+  $('audio-track').value = Math.max(0, heard);
+  $('subtitle-track').replaceChildren(option('Off', ''), ...v.subtitles.map((t, i) => option(trackLabel(t, i), i)));
+  const read = v.subtitles.findIndex((t) => t.language && t.language === localStorage.getItem('subtitle-language'));
+  $('subtitle-track').value = read < 0 ? '' : read;
+  $('audio-choice').hidden = v.audio.length < 2;
+  $('subtitle-choice').hidden = !v.subtitles.length;
+  $('tracks-toggle').hidden = v.audio.length < 2 && !v.subtitles.length;
+  applyAudioTrack();
+  applySubtitle();
+}
+
+function applyAudioTrack() {
+  const i = Number($('audio-track').value);
+  if (hls) {
+    if (hls.audioTracks.length > i && hls.audioTrack !== i) hls.audioTrack = i;
+  } else if (video.audioTracks?.length > i) {
+    // iPhones and iPads that play HLS by themselves
+    for (let n = 0; n < video.audioTracks.length; n++) video.audioTracks[n].enabled = n === i;
+  }
+}
+
+async function applySubtitle() {
+  const request = ++subtitleRequest;
+  const v = currentVideo();
+  const choice = $('subtitle-track').value;
+  pictures = null;
+  $('picture-subtitle').hidden = true;
+  video.querySelectorAll('track').forEach((t) => t.remove());
+  if (!v || choice === '') return;
+  const { file, language } = v.subtitles[choice];
+  const base = `/media/${v.id}/`;
+  if (file.endsWith('.vtt')) {
+    const track = el('track');
+    track.kind = 'subtitles';
+    track.label = trackLabel(v.subtitles[choice], Number(choice));
+    if (language) track.srclang = language;
+    track.src = base + file;
+    video.append(track);
+    track.track.mode = 'showing';
+    return;
+  }
+  try {
+    const data = await api('GET', base + file);
+    if (request === subtitleRequest) pictures = { ...data, base };
+  } catch {
+    if (request === subtitleRequest) notice('Those subtitles could not be loaded.');
+  }
+}
+
+function showPictureSubtitle() {
+  const img = $('picture-subtitle');
+  if (!pictures) return;
+  const { cues, base, fit } = pictures;
+  const t = video.currentTime;
+  // Find the last cue that has started.
+  let low = 0;
+  let high = cues.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (cues[mid][0] <= t) low = mid + 1;
+    else high = mid;
+  }
+  const cue = cues[low - 1];
+  if (low < cues.length) new Image().src = base + cues[low][2]; // fetch the next one early
+  if (!cue || t >= cue[1] || !video.videoWidth) return void (img.hidden = true);
+  if (img.dataset.name !== base + cue[2]) {
+    img.dataset.name = base + cue[2];
+    img.src = base + cue[2];
+  }
+  // Line the picture up with the visible video, inside any black bars.
+  const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+  const width = video.videoWidth * scale;
+  const height = fit === 'fill' || !img.naturalWidth ? video.videoHeight * scale : (width * img.naturalHeight) / img.naturalWidth;
+  Object.assign(img.style, {
+    width: `${width}px`,
+    height: `${height}px`,
+    left: `${video.offsetLeft + (video.clientWidth - width) / 2}px`,
+    top: `${video.offsetTop + (video.clientHeight - height) / 2}px`,
+  });
+  img.hidden = false;
+}
+setInterval(showPictureSubtitle, 100);
+
+const showTracks = (open) => {
+  $('tracks').hidden = !open;
+  $('tracks-toggle').setAttribute('aria-expanded', open);
+};
+$('tracks-toggle').addEventListener('click', () => showTracks($('tracks').hidden));
+document.addEventListener('pointerdown', (e) => {
+  if (!$('tracks').hidden && !e.target.closest('#tracks, #tracks-toggle')) showTracks(false);
+});
+const remember = (name, track) => localStorage.setItem(name, track?.language ?? '');
+$('audio-track').addEventListener('change', () => {
+  remember('audio-language', currentVideo()?.audio[$('audio-track').value]);
+  applyAudioTrack();
+});
+$('subtitle-track').addEventListener('change', () => {
+  remember('subtitle-language', currentVideo()?.subtitles[$('subtitle-track').value]);
+  applySubtitle();
+});
+video.addEventListener('loadedmetadata', applyAudioTrack);
+
+// ---------- controls ----------
+
+function renderTime() {
+  const duration = currentVideo()?.duration ?? 0;
+  if (!scrubbing) {
+    $('seek').value = targetPosition() === Infinity ? 0 : targetPosition();
+    $('time').textContent = `${clock(duration ? targetPosition() : 0)} / ${clock(duration)}`;
+  }
+  $('seek').style.setProperty('--fill', `${duration ? ($('seek').value / duration) * 100 : 0}%`);
+}
+
+function renderControls() {
+  const v = currentVideo();
+  const playable = videos.filter((x) => x.status === 'ready');
+  const i = playable.indexOf(v);
+  $('previous').disabled = i <= 0;
+  $('next').disabled = i < 0 || i === playable.length - 1;
+  $('play').disabled = !v;
+  if (playback.ended) setIcon($('play'), 'replay', 'Play again');
+  else if (playback.playing) setIcon($('play'), 'pause', 'Pause for everyone');
+  else setIcon($('play'), 'play', 'Play for everyone');
+  $('seek').disabled = !v;
+  $('seek').max = v?.duration ?? 0;
+  $('now').textContent = v?.title ?? '';
+  $('now').title = v?.title ?? '';
+  video.style.visibility = v ? 'visible' : 'hidden';
+
+  const pending = videos.find((x) => x.status === 'converting' || x.status === 'waiting');
+  $('stage-empty').hidden = Boolean(v);
+  if (!v) {
+    $('stage-empty').innerText = pending
+      ? `Getting “${pending.title}” ready. ${Math.round(pending.progress * 100)}%`
+      : videos.some((x) => x.status === 'ready')
+        ? 'Nothing is on the screen.\nPick a video from the playlist, or add a new one.'
+        : 'Nothing is on the screen yet.\nThe first video you add starts playing for everyone.';
+  }
+  renderTime();
+}
+
+const control = (type, extra = {}) => {
+  if (!send({ type, videoId: playback.videoId, ...extra })) notice('Not connected. Try again in a moment.');
+};
+const togglePlay = () => playback.videoId && control(playback.playing ? 'pause' : 'play');
+
+$('play').addEventListener('click', togglePlay);
+video.addEventListener('click', togglePlay);
+$('previous').addEventListener('click', () => control('previous'));
+$('next').addEventListener('click', () => control('next'));
+$('seek').addEventListener('input', () => {
+  scrubbing = true;
+  $('time').textContent = `${clock($('seek').value)} / ${clock(currentVideo()?.duration)}`;
+});
+$('seek').addEventListener('change', () => {
+  scrubbing = false;
+  control('seek', { position: Number($('seek').value) });
+});
+
+function renderVolume() {
+  const silent = video.muted || video.volume === 0;
+  setIcon($('mute'), silent ? 'muted' : 'sound', silent ? 'Turn on sound' : 'Mute');
+  $('volume').value = silent ? 0 : video.volume;
+  $('volume').style.setProperty('--fill', `${$('volume').value * 100}%`);
+  if (!silent) $('sound-on').hidden = true;
+}
+const unmute = () => {
+  video.muted = false;
+  if (video.volume === 0) video.volume = 1;
+  renderVolume();
+};
+$('sound-on').addEventListener('click', unmute);
+$('mute').addEventListener('click', () => {
+  if (video.muted || video.volume === 0) return unmute();
+  video.muted = true;
+  renderVolume();
+});
+$('volume').addEventListener('input', () => {
+  video.volume = Number($('volume').value);
+  video.muted = false;
+  localStorage.setItem('volume', video.volume);
+  renderVolume();
+});
+const savedVolume = Number(localStorage.getItem('volume') ?? 1);
+video.volume = savedVolume >= 0 && savedVolume <= 1 ? savedVolume : 1;
+renderVolume();
+
+$('fullscreen').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (stage.requestFullscreen) stage.requestFullscreen().catch(() => {});
+  else video.webkitEnterFullscreen?.(); // iPhone
+});
+let idleTimer;
+stage.addEventListener('pointermove', () => {
+  stage.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => stage.classList.add('idle'), 3000);
+});
+
+// Keyboard and headphone buttons act on the room, like the buttons on screen.
+navigator.mediaSession?.setActionHandler('play', () => control('play'));
+navigator.mediaSession?.setActionHandler('pause', () => control('pause'));
+document.addEventListener('keydown', (e) => {
+  if ($('room').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest('input, textarea, button, select')) return;
+  if (e.key === ' ' || e.key === 'k') {
+    e.preventDefault();
+    togglePlay();
+  } else if (e.key === 'f') $('fullscreen').click();
+  else if (e.key === 'm') $('mute').click();
+});
+
+// ---------- playlist ----------
+
+function describe(v) {
+  if (v.status === 'waiting') return 'Waiting to convert';
+  if (v.status === 'converting') return v.progress >= 0.99 ? 'Almost ready' : `Converting ${Math.round(v.progress * 100)}%`;
+  if (v.status === 'failed') return v.error;
+  return `${v.addedBy} · ${clock(v.duration)}`;
+}
+
+$('playlist-toggle').addEventListener('click', () => {
+  const open = $('playlist').hidden;
+  $('playlist').hidden = !open;
+  $('playlist-toggle').setAttribute('aria-expanded', open);
+  if (open) document.querySelector('#playlist-items .current')?.scrollIntoView({ block: 'nearest' });
+});
+
+function renderPlaylist() {
+  $('playlist-count').textContent = videos.length || '';
+  $('playlist-empty').hidden = videos.length > 0;
+  const focused = document.activeElement?.closest?.('#playlist-items button');
+  const focusKey = focused && [focused.closest('li').dataset.id, focused.classList[0]];
+  $('playlist-items').replaceChildren(...videos.map((v, i) => {
+    const li = el('li', v.status);
+    li.dataset.id = v.id;
+    const isCurrent = v.id === playback.videoId;
+    if (isCurrent) li.classList.add('current');
+
+    const pick = el('button', 'pick');
+    pick.disabled = v.status !== 'ready';
+    pick.title = v.status === 'ready' ? `Play “${v.title}” for everyone` : v.title;
+    if (isCurrent) pick.setAttribute('aria-current', 'true');
+    const number = el('span', 'number', isCurrent ? undefined : i + 1);
+    if (isCurrent) number.append(icon('play'));
+    pick.append(number, el('span', 'title', v.title), el('span', 'detail', describe(v)));
+    pick.addEventListener('click', () => {
+      if (!send({ type: 'select', videoId: v.id })) notice('Not connected. Try again in a moment.');
+    });
+    li.append(pick);
+
+    if (me && (me.admin || v.addedBy === me.name)) {
+      const remove = el('button', 'remove quiet', 'Remove');
+      remove.setAttribute('aria-label', `Remove ${v.title}`);
+      remove.addEventListener('click', () => {
+        if (remove.classList.contains('sure')) return void send({ type: 'remove', videoId: v.id });
+        remove.classList.add('sure');
+        remove.textContent = 'Delete it?';
+        setTimeout(() => {
+          remove.classList.remove('sure');
+          remove.textContent = 'Remove';
+        }, 4000);
+      });
+      li.append(remove);
+    }
+    return li;
+  }));
+  if (focusKey) document.querySelector(`#playlist-items li[data-id="${focusKey[0]}"] .${focusKey[1]}`)?.focus();
+}
+
+// ---------- uploads ----------
+
+const uploads = [];
+let uploading = false;
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function sendPiece(up, url, piece, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    up.xhr = xhr;
+    xhr.open('PUT', url);
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {}
+      if (xhr.status === 200) resolve(data);
+      else reject(Object.assign(new Error(data.error || 'The server refused the upload.'), { status: xhr.status, data }));
+    };
+    xhr.onerror = () => reject(Object.assign(new Error('Connection lost.'), { status: 0 }));
+    xhr.onabort = xhr.onerror;
+    xhr.send(piece);
+  });
+}
+
+async function uploadFile(up) {
+  const { file } = up;
+  const { id, chunkBytes } = await api('POST', '/api/uploads', { name: file.name, size: file.size });
+  up.id = id;
+  let sent = 0;
+  let failures = 0;
+  while (sent < file.size && !up.cancelled) {
+    try {
+      const piece = file.slice(sent, sent + chunkBytes);
+      const result = await sendPiece(up, `/api/uploads/${id}?offset=${sent}`, piece, (n) => up.show((sent + n) / file.size));
+      sent = result.received;
+      failures = 0;
+    } catch (err) {
+      if (up.cancelled) break;
+      if (err.status === 409) sent = err.data.received;
+      else if (err.status >= 400 && err.status < 500) throw err;
+      if (++failures > 40) throw new Error('The connection kept dropping. Try the upload again.');
+      if (err.status !== 409) up.say('Connection lost. Trying again…');
+      await wait(Math.min(15_000, 1000 * failures));
+    }
+  }
+}
+
+async function runUploads() {
+  if (uploading) return;
+  uploading = true;
+  for (let up; (up = uploads.find((u) => u.active)); ) {
+    try {
+      up.show(0);
+      await uploadFile(up);
+      if (up.cancelled && up.id) api('DELETE', `/api/uploads/${up.id}`).catch(() => {});
+      up.finish();
+    } catch (err) {
+      if (err.status === 401) showLogin();
+      if (up.cancelled) up.finish();
+      else up.fail(err.message);
+    }
+  }
+  uploading = false;
+}
+
+function addUpload(file) {
+  const row = el('li');
+  const detail = el('span', 'detail', 'Waiting');
+  const button = el('button', 'quiet', 'Cancel');
+  const bar = el('progress');
+  bar.max = 1;
+  bar.value = 0;
+  row.append(el('span', 'title', file.name), detail, button, bar);
+  $('uploads').append(row);
+
+  const up = {
+    file, active: true, cancelled: false,
+    say: (text) => (detail.textContent = text),
+    show(part) {
+      const p = Math.min(1, part);
+      bar.value = p;
+      detail.textContent = `Uploading ${Math.floor(p * 100)}%`;
+    },
+    finish() {
+      up.active = false;
+      uploads.splice(uploads.indexOf(up), 1);
+      row.remove();
+    },
+    fail(message) {
+      up.active = false;
+      row.className = 'failed';
+      bar.remove();
+      up.say(message);
+      button.textContent = 'Dismiss';
+    },
+    cancel() {
+      if (!up.active || !uploading || uploads.find((u) => u.active) !== up) return up.finish();
+      up.cancelled = true;
+      up.xhr?.abort();
+    },
+  };
+  button.addEventListener('click', () => up.cancel());
+  uploads.push(up);
+}
+
+function addFiles(files) {
+  const wrong = [];
+  for (const file of files) {
+    if (/^(image\/(?!gif)|audio\/|text\/|application\/pdf)/.test(file.type) && !/\.m?ts$/i.test(file.name)) wrong.push(file.name);
+    else addUpload(file);
+  }
+  if (wrong.length) notice(`Not a video: ${wrong.join(', ')}`);
+  runUploads();
+}
+
+$('upload').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', () => {
+  addFiles($('file').files);
+  $('file').value = '';
+});
+
+// The whole page accepts a drop, so a near miss does not open the file instead.
+const hasFiles = (e) => e.dataTransfer?.types.includes('Files');
+let dragTimer;
+addEventListener('dragover', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  if ($('room').hidden) return void (e.dataTransfer.dropEffect = 'none');
+  e.dataTransfer.dropEffect = 'copy';
+  document.body.classList.add('dragging');
+  clearTimeout(dragTimer);
+  dragTimer = setTimeout(() => document.body.classList.remove('dragging'), 250);
+});
+addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  document.body.classList.remove('dragging');
+  if (!$('room').hidden) addFiles(e.dataTransfer.files);
+});
+addEventListener('beforeunload', (e) => {
+  if (uploads.some((u) => u.active)) e.preventDefault();
+});
+
+// ---------- chat ----------
+
+let lastMessage = null;
+
+function addMessage(m, bulk = false) {
+  const list = $('messages');
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  const li = el('li');
+  if (m.system) {
+    li.className = 'system';
+    li.textContent = m.text;
+  } else {
+    const same = lastMessage && !lastMessage.system && lastMessage.from === m.from && m.at - lastMessage.at < 180_000;
+    if (same) li.classList.add('same');
+    if (m.from === me?.name) li.classList.add('mine');
+    if (!same) {
+      const at = new Date(m.at);
+      const today = at.toDateString() === new Date().toDateString();
+      const time = el('time', '', at.toLocaleString([], today
+        ? { hour: 'numeric', minute: '2-digit' }
+        : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+      time.dateTime = at.toISOString();
+      li.append(el('span', 'who', m.from), time);
+    }
+    li.append(el('div', 'text', m.text));
+  }
+  lastMessage = m;
+  list.append(li);
+  while (list.children.length > 500) list.firstChild.remove();
+  if (!bulk && (atBottom || m.from === me?.name)) list.scrollTop = list.scrollHeight;
+}
+
+const chatText = $('chat-text');
+const fitChatText = () => {
+  chatText.style.height = 'auto';
+  chatText.style.height = `${chatText.scrollHeight + 2}px`;
+};
+chatText.addEventListener('input', fitChatText);
+chatText.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $('chat-form').requestSubmit();
+  }
+});
+$('chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!chatText.value.trim()) return;
+  if (!send({ type: 'chat', text: chatText.value })) return notice('Not connected. Your message was not sent.');
+  chatText.value = '';
+  fitChatText();
+  chatText.focus();
+});
+
+// ---------- start ----------
+
+const inviteLink = /^#invite=([\w-]+)$/.exec(location.hash);
+if (inviteLink) history.replaceState(null, '', '/'); // keep the code out of history
+if (inviteLink) {
+  showLogin();
+  $('invite-form').elements.code.value = inviteLink[1];
+  showInvite();
+  $('invite-form').requestSubmit();
+} else {
+  api('GET', '/api/me').then(showRoom, showLogin);
+}

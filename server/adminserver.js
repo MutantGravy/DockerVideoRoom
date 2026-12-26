@@ -1,0 +1,251 @@
+// The admin page: first-run setup, room settings, users and the certificate.
+// Plain HTTP for the home network only. Never forward this port.
+import http from 'node:http';
+import { isIP } from 'node:net';
+import * as auth from './auth.js';
+import { handler, HttpError, json, readJson, sendPage, startTimeouts } from './http.js';
+import { letsEncryptStatus, requestCertificate, stopRenewing } from './letsencrypt.js';
+import { dropStaleSessions } from './room.js';
+import {
+  changePorts, confirmAdminPort, portStatus, readPorts,
+} from './ports.js';
+import {
+  banByHand, clientAddress, isHome, liftBan, listBans, logAsText, logEntries, logEvent,
+} from './security.js';
+import { db, save } from './store.js';
+import { installCertificate, tlsInfo } from './tls.js';
+import { freeSpace } from './uploads.js';
+
+const PAGES = {
+  '/': 'admin.html',
+  '/admin.js': 'admin.js',
+  '/style.css': 'style.css',
+  '/font.woff2': 'font.woff2',
+  '/font-LICENSE.txt': 'font-LICENSE.txt',
+  '/icon.svg': 'icon.svg',
+};
+
+// A second line of defence in case the port gets forwarded or proxied after all.
+function fromHomeNetwork(req) {
+  const forwarded = (req.headers['x-forwarded-for'] || '').split(',').map((a) => a.trim()).filter(Boolean);
+  return [req.socket.remoteAddress || '', ...forwarded].every(isHome);
+}
+
+// Other websites must not be able to use a browser on the home network to get
+// here. Setup needs no password, so it only answers to addresses that a
+// website can't point at this server.
+function checkOrigin(req) {
+  const { origin, host = '' } = req.headers;
+  if (origin && origin !== `http://${host}`) throw new HttpError(403, 'Open the admin page directly.');
+}
+function checkSetupHost(req) {
+  const host = (req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (isIP(host) || !host.includes('.') || /\.(local|lan|home|internal|home\.arpa)$/i.test(host)) return;
+  throw new HttpError(403, 'For setup, open this page using the server’s IP address.');
+}
+
+const status = () => ({
+  settings: db.settings,
+  users: auth.listUsers(),
+  certificate: tlsInfo(),
+  letsencrypt: letsEncryptStatus(),
+  freeGB: freeSpace() / 1024 ** 3,
+  ports: portStatus(),
+  bans: listBans(),
+});
+
+const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+
+function readAddress(value) {
+  const typed = text(value, 300);
+  if (!typed) return '';
+  try {
+    const url = new URL(/^[a-z]+:\/\//i.test(typed) ? typed : `https://${typed}`);
+    if (url.protocol === 'https:' && url.hostname) return url.origin;
+  } catch {}
+  throw new HttpError(400, 'Enter the room’s web address like https://watch.example.com');
+}
+
+function readUploadLimit(value) {
+  const gb = Number(value);
+  if (!(gb >= 1 && gb <= 500)) throw new HttpError(400, 'The largest video can be 1 to 500 GB.');
+  return gb;
+}
+
+// How long new codes work. The choice is remembered for the next one.
+function readInviteDays(value) {
+  const days = Number(value ?? db.settings.inviteDays);
+  if (!Number.isInteger(days) || days < 0 || days > 3650) throw new HttpError(400, 'Codes can last 1 to 3650 days, or never expire.');
+  db.settings.inviteDays = days;
+  return days;
+}
+
+async function setup(req, res) {
+  checkSetupHost(req);
+  if (auth.setupDone()) throw new HttpError(409, 'Setup is already finished. Reload this page and sign in.');
+  const body = await readJson(req);
+  const username = text(body.username, 100);
+  if (!auth.validName(username)) throw new HttpError(400, NAME_HELP);
+  const problem = auth.passwordProblem(body.password);
+  if (problem) throw new HttpError(400, problem);
+  if (auth.userExists(username)) throw new HttpError(400, 'Someone in the room already has that username. Choose another.');
+  const maxUploadGB = readUploadLimit(body.maxUploadGB);
+  await changePorts(readPorts(body));
+  if (!(await auth.createAdmin(username, body.password))) {
+    throw new HttpError(409, 'Setup is already finished. Reload this page and sign in.');
+  }
+  db.settings.maxUploadGB = maxUploadGB;
+  if (text(body.roomName, 60)) db.settings.roomName = text(body.roomName, 60);
+  save();
+  auth.openSession(req, res, username, 'admin');
+  logEvent('info', clientAddress(req), `Setup finished. ${username} is the admin`);
+  json(res, 200, status());
+}
+const NAME_HELP = 'Use 1 to 30 letters, numbers, spaces, dots or dashes for the username.';
+
+async function login(req, res) {
+  const { username, password } = await readJson(req);
+  if (typeof username !== 'string' || typeof password !== 'string' || username.length > 100 || password.length > 200) {
+    throw new HttpError(400, 'Bad request');
+  }
+  // Counted apart from the room, so guessing out there can't lock this page.
+  const attempt = `admin page ${username}`;
+  const address = `admin page ${clientAddress(req)}`;
+  if (!auth.allowAttempt(attempt, address)) throw new HttpError(429, 'Too many wrong passwords. Wait a few minutes and try again.');
+  const name = await auth.checkPassword(username, password);
+  if (!name || !auth.isAdmin(name)) {
+    logEvent('alert', clientAddress(req), 'Wrong sign-in on the admin page', 'admin sign-in');
+  }
+  if (!name || !auth.isAdmin(name)) throw new HttpError(401, 'That isn’t the admin’s username and password.');
+  auth.attemptSucceeded(attempt, address);
+  auth.openSession(req, res, name, 'admin');
+  logEvent('info', clientAddress(req), `${name} signed in to the admin page`);
+  json(res, 200, status());
+}
+
+async function saveSettings(body) {
+  const roomName = text(body.roomName, 60);
+  const maxUploadGB = readUploadLimit(body.maxUploadGB);
+  const maxHeight = Number(body.maxHeight);
+  if (!roomName) throw new HttpError(400, 'Give the room a name.');
+  if (![720, 1080, 1440, 2160].includes(maxHeight)) throw new HttpError(400, 'Choose a video size from the list.');
+  const address = readAddress(body.address);
+  await changePorts(readPorts(body));
+  Object.assign(db.settings, { roomName, address, maxUploadGB, maxHeight });
+  save();
+}
+
+async function route(req, res) {
+  const { pathname } = new URL(req.url, 'http://admin');
+  const { method } = req;
+  if (pathname === '/health') return json(res, 200, { ok: true });
+  if (!fromHomeNetwork(req)) {
+    logEvent('alert', clientAddress(req), 'Tried to open the admin page from outside. Check that your router doesn’t forward its port', 'outside');
+    throw new HttpError(403, 'The admin page only works on the home network.');
+  }
+  confirmAdminPort(req);
+  if (sendPage(req, res, PAGES, pathname)) return;
+  checkOrigin(req);
+
+  const call = `${method} ${pathname}`;
+  if (call === 'POST /api/setup') return setup(req, res);
+  if (call === 'POST /api/login') return login(req, res);
+
+  const user = auth.currentUser(req, 'admin');
+  if (!user?.admin) {
+    const first = !auth.setupDone() && { setup: true, maxUploadGB: db.settings.maxUploadGB, freeGB: freeSpace() / 1024 ** 3, ports: portStatus() };
+    return json(res, 401, { error: 'Please sign in.', ...first });
+  }
+
+  switch (call) {
+    case 'GET /api/status':
+      break;
+    case 'POST /api/logout':
+      auth.closeSession(req, res, 'admin');
+      return json(res, 200, {});
+    case 'POST /api/settings':
+      await saveSettings(await readJson(req));
+      break;
+    case 'POST /api/certificate': {
+      if (letsEncryptStatus().working) throw new HttpError(409, 'A Let’s Encrypt certificate is being requested. Wait for it to finish.');
+      const { files, passphrase } = await readJson(req, 2_000_000);
+      if (!Array.isArray(files) || !files.length || files.length > 10 || !files.every((f) => typeof f === 'string')) {
+        throw new HttpError(400, 'Choose the certificate and key files.');
+      }
+      installCertificate(files.map((f) => Buffer.from(f, 'base64')), text(passphrase, 500));
+      stopRenewing();
+      logEvent('info', clientAddress(req), 'The admin installed a certificate');
+      break;
+    }
+    case 'GET /api/log':
+      return json(res, 200, { entries: logEntries(), bans: listBans() });
+    case 'GET /api/log/download':
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="watch-room-security-log.txt"',
+        'Cache-Control': 'no-store',
+      });
+      return res.end(logAsText());
+    case 'POST /api/bans': {
+      const { address, hours } = await readJson(req);
+      const problem = banByHand(text(address, 60), Number(hours) > 0 ? Math.min(Number(hours), 24 * 365) : null);
+      if (problem) throw new HttpError(400, problem);
+      break;
+    }
+    case 'POST /api/bans/remove':
+      liftBan(text((await readJson(req)).address, 60));
+      break;
+    case 'POST /api/letsencrypt': {
+      const { domain, agree } = await readJson(req);
+      if (agree !== true) throw new HttpError(400, 'Agree to the Let’s Encrypt terms first.');
+      await requestCertificate(text(domain, 300));
+      break;
+    }
+    case 'POST /api/password': {
+      const { current, password } = await readJson(req);
+      const attempt = `admin page ${user.name}`;
+      const address = `admin page ${clientAddress(req)}`;
+      if (!auth.allowAttempt(attempt, address)) throw new HttpError(429, 'Too many wrong passwords. Wait a few minutes and try again.');
+      if (typeof current !== 'string' || !(await auth.checkPassword(user.name, current))) {
+        throw new HttpError(400, 'The current password is wrong.');
+      }
+      auth.attemptSucceeded(attempt, address);
+      const problem = auth.passwordProblem(password);
+      if (problem) throw new HttpError(400, problem);
+      await auth.changePassword(user.name, password);
+      auth.openSession(req, res, user.name, 'admin');
+      dropStaleSessions();
+      break;
+    }
+    case 'POST /api/users': {
+      const body = await readJson(req);
+      const name = text(body.username, 100);
+      if (!auth.validName(name)) throw new HttpError(400, NAME_HELP);
+      if (auth.userExists(name)) throw new HttpError(400, 'That username is already taken.');
+      const invite = auth.inviteUser(name, readInviteDays(body.days));
+      logEvent('info', clientAddress(req), `The admin created an invite for ${name}`);
+      return json(res, 200, { ...status(), invite });
+    }
+    case 'POST /api/users/reset':
+    case 'POST /api/users/remove': {
+      const body = await readJson(req);
+      const name = text(body.username, 100);
+      if (!auth.userExists(name)) throw new HttpError(404, 'That user no longer exists.');
+      if (auth.isAdmin(name)) throw new HttpError(400, 'Change your own password further down this page.');
+      const invite = pathname.endsWith('reset') ? auth.inviteUser(name, readInviteDays(body.days)) : undefined;
+      if (!invite) auth.removeUser(name);
+      dropStaleSessions();
+      logEvent('info', clientAddress(req), invite ? `The admin reset the password of ${name}` : `The admin removed ${name}`);
+      return json(res, 200, { ...status(), invite });
+    }
+    default:
+      throw new HttpError(404, 'Not found');
+  }
+  json(res, 200, status());
+}
+
+const server = http.createServer(handler(route));
+startTimeouts(server);
+
+// Takes new connections. The port itself is opened in ports.js.
+export const acceptAdmin = (socket) => server.emit('connection', socket);

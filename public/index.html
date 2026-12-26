@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>{{ROOM_NAME}}</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<svg hidden>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4.5h4.2v15H6zM13.8 4.5H18v15h-4.2z"/></symbol>
+  <symbol id="i-replay" viewBox="0 0 24 24"><path d="M12 5V1.5L6.5 6 12 10.5V7.3a5.7 5.7 0 1 1-5.7 5.7H4A8 8 0 1 0 12 5z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M5.5 5H8v14H5.5zM19 5v14L9 12z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M16 5h2.5v14H16zM5 5v14l10-7z"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4.5v-15L8 9zM15.5 8.3v7.4a4.2 4.2 0 0 0 0-7.4zM15.5 4.2v2.2a6.2 6.2 0 0 1 0 11.2v2.2a8.2 8.2 0 0 0 0-15.6z"/></symbol>
+  <symbol id="i-muted" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4.5v-15L8 9zM21.5 9.7l-1.4-1.4-2.3 2.3-2.3-2.3-1.4 1.4 2.3 2.3-2.3 2.3 1.4 1.4 2.3-2.3 2.3 2.3 1.4-1.4-2.3-2.3z"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 4h6v2.2H6.2V10H4zM14 4h6v6h-2.2V6.2H14zM4 14h2.2v3.8H10V20H4zM17.8 14H20v6h-6v-2.2h3.8z"/></symbol>
+  <symbol id="i-tracks" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM5.2 7.2v9.6h13.6V7.2zM7 11h5v2H7zM13.5 11H17v2h-3.5zM7 14h3v1.8H7zM11.5 14H17v1.8h-5.5z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 5.5h16v2.2H4zM4 10.9h10v2.2H4zM4 16.3h10v2.2H4zM16.5 11v7.5L22 14.75z"/></symbol>
+</svg>
+
+<main id="login" class="login" hidden>
+  <form id="login-form">
+    <h1>{{ROOM_NAME}}</h1>
+    <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="error" id="login-error" role="alert"></p>
+    <button class="primary">Sign in</button>
+    <button type="button" id="have-code" class="quiet">I have an invite code</button>
+  </form>
+
+  <form id="invite-form" hidden>
+    <h1>{{ROOM_NAME}}</h1>
+    <label>Invite code <input name="code" class="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="60" placeholder="XXXX-XXXX-XXXX" required></label>
+    <p class="error" role="alert"></p>
+    <button class="primary">Continue</button>
+    <button type="button" class="quiet back">Back to sign in</button>
+  </form>
+
+  <form id="password-form" hidden>
+    <h1>Welcome, <span id="invited-name"></span></h1>
+    <p>Create a password. You’ll use it with your username from now on.</p>
+    <input name="username" autocomplete="username" hidden>
+    <label>New password <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+    <label>Same password again <input name="again" type="password" autocomplete="new-password" required></label>
+    <p class="error" role="alert"></p>
+    <button class="primary">Save and enter</button>
+    <button type="button" class="quiet back">Back to sign in</button>
+  </form>
+</main>
+
+<div id="room" class="room" hidden>
+  <header>
+    <h1>{{ROOM_NAME}}</h1>
+    <p id="people"></p>
+    <button id="logout" class="quiet">Sign out</button>
+  </header>
+
+  <section class="watch" aria-label="Video">
+    <div id="stage" class="stage">
+      <video id="video" playsinline preload="auto"></video>
+      <img id="picture-subtitle" class="picture-subtitle" alt="" hidden>
+      <p id="stage-empty">Nothing is on the screen yet.<br>The first video you add starts playing for everyone.</p>
+      <p id="stage-wait" hidden>Loading…</p>
+      <button id="sound-on" class="primary" hidden>Turn on sound</button>
+      <div id="tracks" class="tracks" hidden>
+        <label id="audio-choice">Audio <select id="audio-track"></select></label>
+        <label id="subtitle-choice">Subtitles <select id="subtitle-track"></select></label>
+        <p>Only changes what you see and hear.</p>
+      </div>
+      <div class="controls">
+        <input id="seek" class="seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="Position" disabled>
+        <div class="buttons">
+          <button id="previous" class="icon" aria-label="Previous video" title="Previous video"><svg><use href="#i-prev"/></svg></button>
+          <button id="play" class="icon" aria-label="Play" title="Play"><svg><use href="#i-play"/></svg></button>
+          <button id="next" class="icon" aria-label="Next video" title="Next video"><svg><use href="#i-next"/></svg></button>
+          <span id="time" class="time">0:00 / 0:00</span>
+          <span id="now" class="now"></span>
+          <button id="mute" class="icon" aria-label="Mute" title="Mute"><svg><use href="#i-sound"/></svg></button>
+          <input id="volume" class="volume" type="range" min="0" max="1" step="0.02" value="1" aria-label="Volume">
+          <button id="tracks-toggle" class="icon" aria-label="Audio and subtitles" title="Audio and subtitles" aria-expanded="false" aria-controls="tracks" hidden><svg><use href="#i-tracks"/></svg></button>
+          <button id="fullscreen" class="icon" aria-label="Full screen" title="Full screen"><svg><use href="#i-full"/></svg></button>
+          <button id="playlist-toggle" class="labelled" title="Playlist" aria-label="Playlist" aria-expanded="false" aria-controls="playlist"><svg><use href="#i-list"/></svg><span class="word">Playlist</span> <span id="playlist-count"></span></button>
+        </div>
+      </div>
+    </div>
+
+    <div id="playlist" class="playlist" hidden>
+      <p id="playlist-empty">Videos stay here after they play, so you can go back to them.</p>
+      <ol id="playlist-items"></ol>
+    </div>
+
+    <div id="drop" class="drop">
+      <div class="drop-row">
+        <strong>Drag video here</strong>
+        <span>or</span>
+        <button id="upload" class="primary">Upload video</button>
+        <input id="file" type="file" multiple hidden accept="video/*,.mkv,.avi,.flv,.f4v,.wmv,.asf,.ts,.mts,.m2ts,.vob,.mpg,.mpeg,.ogv,.mxf,.dv,.rm,.rmvb,.3gp,.gif">
+      </div>
+      <ul id="uploads"></ul>
+    </div>
+  </section>
+
+  <section class="chat" aria-label="Chat">
+    <ol id="messages" tabindex="0" aria-live="polite"></ol>
+    <form id="chat-form">
+      <textarea id="chat-text" rows="1" maxlength="2000" placeholder="Message the room" aria-label="Message the room" enterkeyhint="send"></textarea>
+      <button class="primary">Send</button>
+    </form>
+  </section>
+</div>
+
+<p id="notice" class="notice" role="status" hidden></p>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

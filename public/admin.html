@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>{{ROOM_NAME}} admin</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<main id="setup" class="login" hidden>
+  <form id="setup-form">
+    <h1>Set up your room</h1>
+    <p>Create the admin account. You’ll use it here and in the room.</p>
+    <label>Room name <input name="roomName" maxlength="60" value="{{ROOM_NAME}}" required></label>
+    <label>Largest video people can upload, in GB <input name="maxUploadGB" type="number" min="1" max="500" step="any" required></label>
+    <p class="space"></p>
+    <div class="pair">
+      <label>HTTP port for this admin page <input name="httpPort" type="number" min="1" max="65535" required></label>
+      <label>HTTPS port for the room <input name="httpsPort" type="number" min="1" max="65535" required></label>
+    </div>
+    <p>The defaults are fine unless another program uses them. On your router, forward only port 443, to the HTTPS port.</p>
+    <label>Admin username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30" required></label>
+    <label>Password, at least 8 characters <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+    <label>Same password again <input name="again" type="password" autocomplete="new-password" required></label>
+    <p class="error" role="alert"></p>
+    <button class="primary">Create admin account</button>
+  </form>
+</main>
+
+<main id="login" class="login" hidden>
+  <form id="login-form">
+    <h1>{{ROOM_NAME}} admin</h1>
+    <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="error" role="alert"></p>
+    <button class="primary">Sign in</button>
+  </form>
+</main>
+
+<main id="admin" class="admin" hidden>
+  <header>
+    <h1><span id="title"></span> admin</h1>
+    <button id="logout" class="quiet">Sign out</button>
+  </header>
+
+  <p id="port-warning" class="warn" hidden></p>
+
+  <section>
+    <h2>People</h2>
+    <form id="user-form">
+      <div class="line">
+        <label>New person’s username <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="30" required></label>
+        <button class="primary">Create invite</button>
+      </div>
+      <div class="lasts">
+        <label>Codes work for
+          <select id="invite-days">
+            <option value="1">1 day</option>
+            <option value="7">7 days</option>
+            <option value="30">30 days</option>
+            <option value="365">1 year</option>
+            <option value="0">No time limit</option>
+            <option value="other">Another number of days…</option>
+          </select>
+        </label>
+        <label id="invite-other" hidden>Days <input id="invite-number" type="number" disabled min="1" max="3650" value="14"></label>
+      </div>
+      <p class="hint">Used for new invites, new codes and password resets. Each code still works only once.</p>
+      <p class="error" role="alert"></p>
+    </form>
+    <div id="invite" class="invite" hidden>
+      <p>Invite code for <strong id="invite-name"></strong></p>
+      <output id="invite-code" class="code"></output>
+      <p id="invite-help"></p>
+      <button id="copy-code">Copy code</button>
+      <button id="copy-link">Copy invite link</button>
+      <button id="invite-done" class="quiet">Done</button>
+    </div>
+    <p class="error" id="users-error" role="alert"></p>
+    <ul id="users"></ul>
+  </section>
+
+  <section>
+    <h2>HTTPS certificate</h2>
+    <p id="cert-warning" class="warn" hidden></p>
+    <p id="cert-info"></p>
+    <form id="le-form">
+      <div class="line">
+        <label>Get a free certificate from Let’s Encrypt. Your domain name:
+          <input name="domain" placeholder="watch.example.com" autocapitalize="none" spellcheck="false" autocomplete="off" required></label>
+        <button class="primary">Get certificate</button>
+      </div>
+      <label class="check"><input name="agree" type="checkbox" required> <span>I agree to the <a href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer">Let’s Encrypt terms</a></span></label>
+      <p>Before you start, point the domain at your home’s public IP address, and on your router, forward TCP port 443 to <span class="forward"></span>.</p>
+      <p id="le-working" role="status" hidden></p>
+      <p class="error" role="alert"></p>
+      <p class="good" role="status"></p>
+    </form>
+    <details>
+    <summary>Or upload your own certificate</summary>
+    <form id="cert-form" class="fields">
+      <label class="wide">Certificate, private key and any chain file (choose them together)
+        <input name="files" type="file" multiple required accept=".pem,.crt,.cer,.key,.ca-bundle,.txt,.der">
+      </label>
+      <label>Private key password, if it has one <input name="passphrase" type="password" autocomplete="off"></label>
+      <button class="primary">Install certificate</button>
+      <p class="error" role="alert"></p>
+      <p class="good" role="status"></p>
+    </form>
+    </details>
+  </section>
+
+  <section>
+    <h2>Room settings</h2>
+    <form id="settings-form" class="fields">
+      <label>Room name <input name="roomName" maxlength="60" required></label>
+      <label>Web address people use <input name="address" placeholder="https://watch.example.com" autocapitalize="none" spellcheck="false"></label>
+      <label>Largest video upload, in GB <input name="maxUploadGB" type="number" min="1" max="500" step="any" required></label>
+      <label>Convert videos down to
+        <select name="maxHeight">
+          <option value="720">720p</option>
+          <option value="1080">1080p</option>
+          <option value="1440">1440p</option>
+          <option value="2160">2160p (4K)</option>
+        </select>
+      </label>
+      <p class="space wide"></p>
+      <label>HTTP port for this admin page <input name="httpPort" type="number" min="1" max="65535" required></label>
+      <label>HTTPS port for the room <input name="httpsPort" type="number" min="1" max="65535" required></label>
+      <p class="wide">If you change the HTTPS port, change your router’s forwarding of port 443 to match. This page moves along when you change the HTTP port.</p>
+      <button class="primary">Save settings</button>
+      <p class="error" role="alert"></p>
+      <p class="good" role="status"></p>
+    </form>
+  </section>
+
+  <section>
+    <div class="title-row">
+      <h2>Security log</h2>
+      <label class="check"><input id="log-all" type="checkbox"> <span>Show normal activity too</span></label>
+      <a href="/api/log/download" download>Download</a>
+    </div>
+    <p id="log-empty">Nothing suspicious so far.</p>
+    <ol id="log" tabindex="0"></ol>
+    <p>Times are shown in your time zone. Repeats within ten minutes are counted on one line.</p>
+  </section>
+
+  <section>
+    <h2>Banned addresses</h2>
+    <p>Ten wrong passwords or codes within an hour ban an address for an hour. If it comes back and does it again, the ban grows to a day, a week and then 30 days. Addresses on your home network are never banned.</p>
+    <ul id="bans"></ul>
+    <form id="ban-form">
+      <div class="line">
+        <label>Ban an address yourself <input name="address" placeholder="203.0.113.7" autocomplete="off" spellcheck="false" maxlength="60" required></label>
+        <label class="short">For <select name="hours"><option value="24">1 day</option><option value="720">30 days</option><option value="">Until I lift it</option></select></label>
+        <button class="primary">Ban</button>
+      </div>
+      <p class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section>
+    <h2>Your password</h2>
+    <form id="password-form" class="fields">
+      <input name="username" autocomplete="username" hidden>
+      <label class="wide">Current password <input name="current" type="password" autocomplete="current-password" required></label>
+      <label>New password <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+      <label>New password again <input name="again" type="password" autocomplete="new-password" required></label>
+      <button class="primary">Change password</button>
+      <p class="error" role="alert"></p>
+      <p class="good" role="status"></p>
+    </form>
+  </section>
+</main>
+
+<script src="/admin.js" type="module"></script>
+</body>
+</html>

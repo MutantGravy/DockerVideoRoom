@@ -1,0 +1,346 @@
+// The shared state of the room: who is here, what is playing, chat, playlist.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { WebSocketServer } from 'ws';
+import { config } from './config.js';
+import { convert } from './convert.js';
+import { currentUser, sessionValid } from './auth.js';
+import { clientAddress, logEvent } from './security.js';
+import { db, save } from './store.js';
+
+const clients = new Set(); // { ws, user: { name, admin, sessionId }, alive, recent }
+const EMPTY_ROOM_GRACE_MS = 10_000;
+
+const videoFolder = (id) => path.join(config.videoDir, id);
+const sourceFile = (id) => path.join(config.uploadDir, `${id}.source`);
+const findVideo = (id) => db.videos.find((v) => v.id === id);
+
+// ---------- sending ----------
+
+function send(client, msg) {
+  if (client.ws.readyState === client.ws.OPEN) client.ws.send(JSON.stringify(msg));
+}
+function broadcast(msg) {
+  for (const c of clients) send(c, msg);
+}
+
+const people = () => [...new Set([...clients].map((c) => c.user.name))].sort((a, b) => a.localeCompare(b));
+const sendPeople = () => broadcast({ type: 'people', people: people() });
+const sendPlaylist = () => broadcast({ type: 'playlist', videos: db.videos });
+
+function addChat(entry) {
+  const msg = { id: crypto.randomUUID(), at: Date.now(), ...entry };
+  db.chat.push(msg);
+  if (db.chat.length > config.chatLimit) db.chat.splice(0, db.chat.length - config.chatLimit);
+  save();
+  broadcast({ type: 'chat', message: msg });
+}
+const note = (text) => addChat({ system: true, text });
+
+// ---------- playback ----------
+// The server owns the clock. `position` was true at `since`; while playing,
+// the current position is worked out from the time that has passed.
+
+const pb = db.playback;
+pb.position = Number(pb.position) || 0;
+// After a restart, hold the video until somebody is back in the room.
+let resumeWhenJoined = pb.playing;
+pb.playing = false;
+let since = Date.now();
+let endTimer = null;
+let emptyTimer = null;
+
+function currentPosition() {
+  const duration = findVideo(pb.videoId)?.duration ?? 0;
+  const pos = pb.playing ? pb.position + (Date.now() - since) / 1000 : pb.position;
+  return Math.min(Math.max(0, pos), duration);
+}
+
+function playbackMessage() {
+  return {
+    type: 'playback',
+    videoId: pb.videoId,
+    playing: pb.playing,
+    ended: pb.ended,
+    position: currentPosition(),
+    serverTime: Date.now(),
+  };
+}
+
+function setPlayback(change, { quiet = false } = {}) {
+  const position = change.position ?? currentPosition();
+  Object.assign(pb, change, { position });
+  since = Date.now();
+  clearTimeout(endTimer);
+  const video = findVideo(pb.videoId);
+  if (pb.playing && video) {
+    // A short grace lets slower viewers see the last moments.
+    endTimer = setTimeout(videoEnded, Math.max(0, video.duration - position) * 1000 + 700);
+  }
+  save();
+  if (!quiet) broadcast(playbackMessage());
+}
+
+// Positions are only saved on changes otherwise, so a restart would rewind.
+setInterval(() => {
+  if (pb.playing) setPlayback({}, { quiet: true });
+}, 15_000).unref();
+
+function playVideo(id) {
+  resumeWhenJoined = clients.size === 0;
+  setPlayback({ videoId: id, playing: clients.size > 0, position: 0, ended: false });
+}
+
+function neighbour(step) {
+  const ready = db.videos.filter((v) => v.status === 'ready' || v.id === pb.videoId);
+  const i = ready.findIndex((v) => v.id === pb.videoId);
+  return i < 0 ? null : ready[i + step] ?? null;
+}
+
+function videoEnded() {
+  const next = neighbour(1);
+  if (next) playVideo(next.id);
+  else setPlayback({ playing: false, ended: true, position: findVideo(pb.videoId)?.duration ?? 0 });
+}
+
+function roomMaybeEmpty() {
+  clearTimeout(emptyTimer);
+  if (clients.size) return;
+  // The grace period keeps a page reload from pausing the video.
+  emptyTimer = setTimeout(() => {
+    if (clients.size || !pb.playing) return;
+    resumeWhenJoined = true;
+    setPlayback({ playing: false });
+  }, EMPTY_ROOM_GRACE_MS);
+}
+
+// ---------- playlist and conversion ----------
+
+let job = null; // { id, abort }
+
+export function addVideo({ id, title, addedBy, size }) {
+  fs.renameSync(path.join(config.uploadDir, `${id}.part`), sourceFile(id));
+  db.videos.push({ id, title, addedBy, addedAt: Date.now(), size, status: 'waiting', progress: 0, duration: 0 });
+  save();
+  sendPlaylist();
+  note(`${addedBy} added “${title}”`);
+  convertNext();
+}
+
+async function convertNext() {
+  if (job) return;
+  const video = db.videos.find((v) => v.status === 'waiting');
+  if (!video) return;
+  const abort = new AbortController();
+  job = { id: video.id, abort };
+  video.status = 'converting';
+  video.progress = 0;
+  sendPlaylist();
+  const tmp = path.join(config.uploadDir, `${video.id}.converting`);
+  let lastSent = 0;
+  try {
+    fs.mkdirSync(tmp, { recursive: true });
+    const info = await convert(sourceFile(video.id), tmp, abort.signal, (progress) => {
+      video.progress = progress;
+      if (Date.now() - lastSent < 700) return;
+      lastSent = Date.now();
+      broadcast({ type: 'progress', id: video.id, progress });
+    });
+    fs.renameSync(tmp, videoFolder(video.id));
+    Object.assign(video, info, { status: 'ready', progress: 1 });
+  } catch (err) {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    if (!abort.signal.aborted) {
+      console.error(`Could not convert "${video.title}":`, err.message);
+      video.status = 'failed';
+      video.error = err.message === 'NO_VIDEO'
+        ? 'There is no video in this file'
+        : /No space left/i.test(err.message)
+          ? 'The server ran out of disk space'
+          : 'This file could not be read as a video';
+      note(`“${video.title}” could not be added. ${video.error}.`);
+    }
+  }
+  // When the server is shutting down the source is kept, to try again later.
+  if (shuttingDown) return;
+  fs.rmSync(sourceFile(video.id), { force: true });
+  job = null;
+  save();
+  sendPlaylist();
+  if (video.status === 'ready' && findVideo(video.id)) {
+    // Start it right away unless something is already on the screen.
+    if (!findVideo(pb.videoId) || pb.ended) playVideo(video.id);
+  }
+  convertNext();
+}
+
+function removeVideo(video) {
+  if (video.id === pb.videoId) {
+    const next = neighbour(1);
+    if (next) playVideo(next.id);
+    else setPlayback({ videoId: null, playing: false, position: 0, ended: false });
+  }
+  db.videos.splice(db.videos.indexOf(video), 1);
+  save();
+  if (job?.id === video.id) job.abort.abort();
+  else fs.rmSync(sourceFile(video.id), { force: true });
+  fs.rm(videoFolder(video.id), { recursive: true, force: true, maxRetries: 3 }, (err) => err && console.error('Could not delete video:', err.message));
+  sendPlaylist();
+}
+
+// ---------- messages from the page ----------
+
+// Two people pressing Next at about the same time should move the room on
+// once, not twice. `videoId` is what the person was watching when they pressed.
+let lastSkip = { client: null, at: 0 };
+
+function skip(client, msg, step) {
+  if (msg.videoId !== pb.videoId) return;
+  if (lastSkip.client !== client && Date.now() - lastSkip.at < 1000) return;
+  const video = neighbour(step);
+  if (!video) return;
+  lastSkip = { client, at: Date.now() };
+  playVideo(video.id);
+}
+
+const actions = {
+  chat(client, msg) {
+    const text = typeof msg.text === 'string' ? msg.text.trim().slice(0, 2000) : '';
+    if (!text) return;
+    const now = Date.now();
+    client.recent = client.recent.filter((t) => now - t < 5000);
+    if (client.recent.length >= 8) return send(client, { type: 'error', text: 'You are sending messages too fast.' });
+    client.recent.push(now);
+    addChat({ from: client.user.name, text });
+  },
+  play(_, msg) {
+    if (msg.videoId !== pb.videoId || findVideo(pb.videoId)?.status !== 'ready') return;
+    setPlayback(pb.ended ? { playing: true, ended: false, position: 0 } : { playing: true });
+  },
+  pause(_, msg) {
+    if (msg.videoId === pb.videoId && pb.playing) setPlayback({ playing: false });
+  },
+  seek(_, msg) {
+    const video = findVideo(pb.videoId);
+    if (!video || msg.videoId !== pb.videoId || !Number.isFinite(msg.position)) return;
+    const position = Math.min(Math.max(0, msg.position), video.duration);
+    setPlayback({ position, ended: false, playing: pb.playing || pb.ended });
+  },
+  next(client, msg) {
+    skip(client, msg, 1);
+  },
+  previous(client, msg) {
+    skip(client, msg, -1);
+  },
+  select(client, msg) {
+    const video = findVideo(msg.videoId);
+    if (video?.status !== 'ready') return;
+    playVideo(video.id);
+    note(`${client.user.name} put on “${video.title}”`);
+  },
+  remove(client, msg) {
+    const video = findVideo(msg.videoId);
+    if (!video) return;
+    if (!client.user.admin && video.addedBy !== client.user.name) {
+      return send(client, { type: 'error', text: 'Only the person who added a video, or the admin, can remove it.' });
+    }
+    removeVideo(video);
+    note(`${client.user.name} removed “${video.title}”`);
+  },
+  ping(client, msg) {
+    send(client, { type: 'pong', sent: msg.sent, serverTime: Date.now() });
+  },
+};
+
+// ---------- connections ----------
+
+const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
+
+export function handleUpgrade(req, socket, head) {
+  const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+  const user = currentUser(req, 'room');
+  let originHost = null;
+  try {
+    originHost = new URL(req.headers.origin).host;
+  } catch {}
+  if (!originHost || originHost !== req.headers.host) {
+    logEvent('alert', clientAddress(req), 'Another website tried to connect to the room', 'origin');
+    return refuse('403 Forbidden');
+  }
+  if (!user) return refuse('401 Unauthorized');
+  wss.handleUpgrade(req, socket, head, (ws) => join(ws, user));
+}
+
+function join(ws, user) {
+  const client = { ws, user, alive: true, recent: [] };
+  clients.add(client);
+  clearTimeout(emptyTimer);
+  if (resumeWhenJoined) {
+    resumeWhenJoined = false;
+    if (findVideo(pb.videoId)?.status === 'ready' && !pb.ended) setPlayback({ playing: true }, { quiet: true });
+  }
+  send(client, {
+    type: 'welcome', me: { name: user.name, admin: user.admin },
+    videos: db.videos, chat: db.chat, people: people(), playback: playbackMessage(),
+  });
+  sendPeople();
+
+  ws.on('pong', () => (client.alive = true));
+  ws.on('error', () => {});
+  ws.on('message', (data) => {
+    let msg;
+    try {
+      msg = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (msg && Object.hasOwn(actions, msg.type)) actions[msg.type](client, msg);
+  });
+  ws.on('close', () => {
+    clients.delete(client);
+    sendPeople();
+    roomMaybeEmpty();
+  });
+}
+
+// Drops people whose connection died or whose account was changed or removed.
+export function dropStaleSessions() {
+  for (const c of clients) if (!sessionValid(c.user.sessionId)) c.ws.close(4001, 'signed out');
+}
+setInterval(() => {
+  dropStaleSessions();
+  for (const c of clients) {
+    if (!c.alive) {
+      c.ws.terminate();
+      continue;
+    }
+    c.alive = false;
+    c.ws.ping();
+  }
+}, 25_000).unref();
+
+// ---------- starting and stopping ----------
+
+let shuttingDown = false;
+
+export function startRoom() {
+  for (const v of db.videos) {
+    if (v.status === 'waiting' || v.status === 'converting') {
+      const exists = fs.existsSync(sourceFile(v.id));
+      v.status = exists ? 'waiting' : 'failed';
+      if (!exists) v.error = 'The upload was lost. Please add it again';
+    }
+  }
+  save();
+  convertNext();
+}
+
+export function stopRoom() {
+  // Remember that it was playing, so it carries on after a restart.
+  Object.assign(pb, { position: currentPosition(), playing: pb.playing || resumeWhenJoined });
+  clearTimeout(endTimer);
+  shuttingDown = true;
+  job?.abort.abort();
+  for (const c of clients) c.ws.close(1001, 'restarting');
+}

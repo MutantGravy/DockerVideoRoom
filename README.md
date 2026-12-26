@@ -1,0 +1,83 @@
+# Watch Room
+
+A self-hosted web page where everyone watches the same video at the same moment, with chat beside it.
+
+It has two addresses:
+
+- **Admin page (HTTP, port 8080 at first):** setup, people, certificate, settings, security log. Home network only. Never forward this port.
+- **The room (HTTPS, port 8443 at first):** what your guests open. This is the port to forward.
+
+## Installing
+
+The server needs Docker on Linux, because the room uses host networking. The first build downloads Node.js and FFmpeg.
+
+**With Docker Compose:**
+
+```sh
+git clone https://github.com/MutantGravy/DockerVideoRoom.git
+cd DockerVideoRoom
+docker compose up -d --build
+```
+
+**With Portainer:** choose Stacks > Add stack > Repository, enter `https://github.com/MutantGravy/DockerVideoRoom`
+as the repository URL and `compose.yaml` as the Compose path, then deploy it. No environment variables are needed.
+If you would rather build the image yourself, name it `video-streaming-room:latest` and paste `portainer-stack.yaml`
+into the web editor instead.
+
+Then:
+
+1. Open `http://<server's IP address>:8080` and finish the setup there soon after starting it. Until then, anyone on your
+   home network could do it. If port 8080 was taken, the container's log says which port is used instead.
+2. On your router, forward TCP port 443 to the server's HTTPS port (8443, unless you chose another).
+3. Point your domain at your home's public IP address, then press **Get certificate** on the admin page.
+
+To update, get the new source, build the image again and redeploy the stack under the same name. Everything in the
+`room-data` volume is kept.
+
+## People and passwords
+
+- Add a person on the admin page and send them the invite code or link. It works once and lets them choose
+  their own password. You choose how long codes stay valid, from a day to no time limit.
+- **Reset password** signs the person out, stops the old password and makes a new invite code.
+- Passwords are stored only as scrambled fingerprints, so nobody can look them up, including the admin.
+- **Forgot the admin password?** Open a shell in the container, run `touch /data/reset-admin`, and restart the
+  container. The admin page then asks you to set up the admin account again. Everything else stays.
+
+## Certificates
+
+- **Let's Encrypt:** enter the domain and press Get certificate. The check runs over port 443, so port 80 isn't needed. It renews by itself.
+- **Your own:** upload the certificate, private key and chain file together (PEM or DER). A new one is used at once.
+- Until there is one, the room uses a temporary certificate and browsers show a warning.
+
+## Security
+
+- Ten wrong passwords or invite codes within an hour ban an address for 1 hour, then 1 day, 1 week and 30 days if it happens again.
+  Forty requests for pages that don't exist also lead to a ban.
+- Home network addresses are never banned. If your router makes outside visitors look like the router itself, automatic bans can't work;
+  the security log shows which addresses the server sees.
+- The security log is kept in at most two files of 2 MB.
+
+## Videos and disk space
+
+- FFmpeg reads the upload, so MP4, MKV, MOV, AVI, WMV, WebM, FLV, MPG, TS, M2TS, GIF and others work. H.264 video is only
+  repackaged, which is quick. Everything else is converted, and a long film can take a while.
+- Videos are stored on the server in the `room-data` volume. The original is deleted after conversion.
+- While converting, a video needs about twice its size: about 60 GB free for a 30 GB file. Uploads that wouldn't fit are refused.
+- An interrupted upload carries on by itself as long as the page stays open, even if the server restarts.
+- Embedded audio tracks and subtitles are kept, including Blu-ray and DVD picture subtitles. Styled (ASS) subtitles are shown
+  as plain text. Closed captions inside the video picture data (CEA-608) are not read.
+
+## In the room
+
+- Play, pause, moving the position, Previous, Next and playlist picks happen for everyone.
+- Volume, full screen, audio track and subtitles are personal.
+- Videos stay in the playlist. The person who added one, or the admin, can remove it, which deletes it from the server.
+- When everyone leaves, the video pauses. It carries on when someone returns.
+
+## License
+
+The code of this project is under the [MIT License](LICENSE).
+
+It includes hls.js and the Instrument Sans font, and building the image downloads Node.js, npm packages and FFmpeg. These have
+their own licenses, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The FFmpeg build is under the GPL, version 3 or
+later, so read that page before sharing a built image.

@@ -1,0 +1,11 @@
+node_modules
+.env
+data/
+
+# Never publish keys, certificates or packed copies
+*.pem
+*.key
+*.crt
+*.pfx
+*.p12
+*.tar.gz

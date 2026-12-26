@@ -1,0 +1,16 @@
+# Paste into Portainer: Stacks > Add stack > Web editor. Nothing needs changing.
+# After it starts, open http://<server's IP address>:8080 to set up the room.
+# If 8080 is taken, the room uses the next free port and says so in its log.
+services:
+  room:
+    image: video-streaming-room:latest
+    init: true
+    restart: unless-stopped
+    # The room opens its ports directly on the server, so that they can be
+    # chosen on the admin page. This needs Docker on Linux.
+    network_mode: host
+    volumes:
+      - room-data:/data
+
+volumes:
+  room-data:

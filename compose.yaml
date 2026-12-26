@@ -1,0 +1,18 @@
+name: video-streaming-room
+
+# Start with: docker compose up -d --build
+# Then open http://<server's IP address>:8080 to set up the room.
+services:
+  room:
+    build: .
+    image: video-streaming-room:latest
+    init: true
+    restart: unless-stopped
+    # The room opens its ports directly on the server, so that they can be
+    # chosen on the admin page. This needs Docker on Linux.
+    network_mode: host
+    volumes:
+      - room-data:/data
+
+volumes:
+  room-data:
