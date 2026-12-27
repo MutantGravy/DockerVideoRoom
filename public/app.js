@@ -1,4 +1,5 @@
 import Hls from '/hls.js';
+import { playSound, setSoundLevel, wakeSound } from '/sound.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -183,7 +184,7 @@ function connect() {
   ws = socket;
   socket.binaryType = 'arraybuffer';
   socket.onmessage = (e) => {
-    if (typeof e.data !== 'string') return showPicture(e.data);
+    if (typeof e.data !== 'string') return new Uint8Array(e.data, 0, 1)[0] === 1 ? hearPacket(e.data) : showPicture(e.data);
     const msg = JSON.parse(e.data);
     handlers[msg.type]?.(msg);
   };
@@ -219,6 +220,8 @@ setInterval(ping, 10_000);
 
 const handlers = {
   cleared() {
+    $('messages').replaceChildren();
+    lastMessage = null;
     for (const u of uploads.filter((u) => u.active)) u.cancel('Stopped, because the admin cleared the playlist');
   },
   welcome(msg) {
@@ -1067,11 +1070,63 @@ const inControl = () => Boolean(browser.open && browser.ready && browser.mine);
 const steer = (action, extra) => inControl() && send({ type: 'browserDo', do: action, ...extra });
 
 let watching = false;
+let refusedAt = 0; // since when the browser hasn't allowed sound
 function watchBrowser(again) {
   const on = shown === 'browser' && browser.open;
   if (on === watching && !again) return;
   watching = on;
-  send({ type: 'browserWatch', on });
+  send({ type: 'browserWatch', on, sound: on && browserVolume() > 0 });
+  refusedAt = 0;
+  if (!on) $('hear').hidden = true;
+}
+
+// Everyone has their own volume here, apart from the one for the videos.
+const heard = { level: Number(localStorage.getItem('browser-volume') ?? 1), muted: localStorage.getItem('browser-muted') === '1' };
+if (!(heard.level > 0 && heard.level <= 1)) heard.level = 1;
+const browserVolume = () => (heard.muted ? 0 : heard.level);
+
+function renderBrowserVolume() {
+  const level = browserVolume();
+  setSoundLevel(level);
+  setIcon($('browser-mute'), level ? 'sound' : 'muted', level ? 'Mute' : 'Turn on sound');
+  $('browser-volume').value = level;
+  $('browser-volume').style.setProperty('--fill', `${level * 100}%`);
+  if (!level) $('hear').hidden = true;
+}
+function setBrowserVolume(change) {
+  const before = browserVolume() > 0;
+  Object.assign(heard, change);
+  localStorage.setItem('browser-volume', heard.level);
+  localStorage.setItem('browser-muted', heard.muted ? '1' : '');
+  renderBrowserVolume();
+  if (before !== browserVolume() > 0) watchBrowser(true);
+}
+$('browser-mute').addEventListener('click', () => setBrowserVolume({ muted: !heard.muted }));
+$('browser-volume').addEventListener('input', () => {
+  const level = Number($('browser-volume').value);
+  setBrowserVolume(level ? { level, muted: false } : { muted: true });
+});
+renderBrowserVolume();
+
+function hearPacket(data) {
+  if (!watching || !browserVolume()) return;
+  if (playSound(data)) {
+    refusedAt = 0;
+    $('hear').hidden = true;
+    return;
+  }
+  // Often it works without a tap, only a moment later.
+  if (!refusedAt) wakeSound();
+  refusedAt ||= Date.now();
+  if (Date.now() - refusedAt > 700) $('hear').hidden = false;
+}
+for (const event of ['click', 'touchend', 'keydown']) {
+  document.addEventListener(event, () => {
+    if (!browser.available || !me) return;
+    wakeSound();
+    refusedAt = 0;
+    $('hear').hidden = true;
+  }, { capture: true, passive: true });
 }
 
 function show(name) {
@@ -1107,8 +1162,8 @@ function renderBrowser() {
 
   const mine = inControl();
   $('screen').classList.toggle('mine', mine);
-  if (mine) $('pointer').hidden = true;
-  else $('choices').hidden = true;
+  if (mine && !browser.everyone) $('pointer').hidden = true;
+  if (!mine) $('choices').hidden = true;
   for (const id of ['browser-back', 'browser-forward', 'browser-reload', 'browser-go', 'browser-new']) $(id).hidden = !mine;
   $('browser-address').readOnly = !mine;
   if (document.activeElement !== $('browser-address') || !mine) $('browser-address').value = browser.url;
@@ -1131,17 +1186,20 @@ function renderBrowser() {
   }));
 
   $('browser-address').placeholder = mine ? 'Search or type a web address' : 'You can only watch at the moment';
-  $('browser-who').textContent = mine ? 'You are in control'
+  $('browser-who').textContent = browser.everyone ? 'Everyone is in control'
+    : mine ? 'You are in control'
     : `${browser.controller} is in control${browser.controller === me?.name ? ' on another sign-in. To use this one, choose it on the admin page' : ''}`;
   $('browser-keyboard').hidden = !mine || !matchMedia('(pointer: coarse)').matches;
   $('browser-close').hidden = !browser.owner;
-  $('browser-return').hidden = !mine || browser.owner;
-  $('browser-give').hidden = !browser.owner || (people.length < 2 && mine);
+  $('browser-return').hidden = !mine || browser.owner || browser.everyone;
+  $('browser-give').hidden = !browser.owner;
   if (document.activeElement !== $('browser-people')) {
-    $('browser-people').replaceChildren(...people.map((name) => {
+    const everyone = el('option', '', 'Everyone');
+    everyone.dataset.everyone = '1';
+    $('browser-people').replaceChildren(everyone, ...people.map((name) => {
       const option = el('option', '', name === me?.name ? `${name} (you)` : name);
       option.value = name;
-      option.selected = name === browser.controller;
+      option.selected = !browser.everyone && name === browser.controller;
       return option;
     }));
   }
@@ -1156,7 +1214,8 @@ function renderBrowser() {
     for (const b of $('browser-dialog').querySelectorAll('button')) b.disabled = !mine;
     if (opening) {
       $('dialog-value').value = dialog.value;
-      if (mine) $('browser-dialog').querySelector(dialog.kind === 'prompt' ? 'input' : 'button').focus();
+      // Nobody is pulled out of what they are writing.
+      if (mine && !document.activeElement.matches('#chat-text, #browser-address')) $('browser-dialog').querySelector(dialog.kind === 'prompt' ? 'input' : 'button').focus();
     }
   }
 }
@@ -1238,7 +1297,8 @@ $('browser-close').addEventListener('click', () => {
   }, 4000);
 });
 $('browser-people').addEventListener('change', () => {
-  send({ type: 'browserControl', name: $('browser-people').value });
+  const [chosen] = $('browser-people').selectedOptions;
+  send({ type: 'browserControl', name: chosen.value, everyone: Boolean(chosen.dataset.everyone) });
   $('browser-people').blur();
 });
 $('browser-return').addEventListener('click', () => send({ type: 'browserControl' }));

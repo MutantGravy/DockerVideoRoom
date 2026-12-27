@@ -1,23 +1,20 @@
 # The shared web browser, a separate container (see docker-compose.yml)
-FROM node:lts-slim AS browser-parts
+FROM node:lts-slim AS browser-fonts
 WORKDIR /parts
 COPY browser/package.json browser/package-lock.json ./
-RUN npm ci && mkdir -p out/fonts out/lib \
+RUN npm ci && mkdir -p out/fonts \
   && find node_modules/@expo-google-fonts -name '*.ttf' -exec cp {} out/fonts/ \; \
-  && for f in node_modules/@expo-google-fonts/*; do mkdir -p out/licenses/$(basename $f) && cp $f/LICENSE* out/licenses/$(basename $f)/ || exit 1; done \
-  && cp -L $(ldd /usr/local/bin/node | awk '$3 ~ /^\// && $1 !~ /^lib(c|m|dl|rt|pthread)\.so/ { print $3 }') out/lib/
+  && for f in node_modules/@expo-google-fonts/*; do mkdir -p out/licenses/$(basename $f) && cp $f/LICENSE* out/licenses/$(basename $f)/ || exit 1; done
 
-FROM chromedp/headless-shell:stable AS browser
-COPY --from=browser-parts /usr/local/bin/node /usr/local/bin/node
-COPY --from=browser-parts /parts/out/lib /usr/local/lib/node-needs
-COPY --from=browser-parts /parts/out/fonts /usr/share/fonts/truetype/room
-COPY --from=browser-parts /parts/out/licenses /usr/share/doc/room-fonts
-COPY --from=browser-parts /usr/local/LICENSE /usr/share/doc/nodejs/LICENSE
+FROM node:lts-slim AS browser
+RUN apt-get update && apt-get install -y --no-install-recommends chromium && rm -rf /var/lib/apt/lists/*
+COPY --from=browser-fonts /parts/out/fonts /usr/share/fonts/truetype/room
+COPY --from=browser-fonts /parts/out/licenses /usr/share/doc/room-fonts
+COPY browser/policies.json /etc/chromium/policies/managed/room.json
 COPY LICENSE THIRD-PARTY-NOTICES.md browser/package.json browser/host.js /app/
-RUN echo /usr/local/lib/node-needs > /etc/ld.so.conf.d/node.conf && ldconfig && node --version \
-  && mkdir -p /link && chown 1000:1000 /link
+COPY browser/sound /app/sound
+RUN mkdir -p /link && chown 1000:1000 /link
 USER 1000
-ENTRYPOINT []
 CMD ["node", "/app/host.js"]
 
 # The room itself

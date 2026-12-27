@@ -23,6 +23,7 @@ const ANSWER_MS = 240;
 const ADMIN_GONE_MS = 60_000;
 const IDLE_MS = 30 * 60 * 1000;
 const MOST_TABS = 8;
+const SOUND_PAGE = 'chrome-extension://pfjdacjcmekkhaaanljgnjcdpifflagb/sound.html'; // see browser/sound
 const file = path.join(config.linkDir, 'browser.sock');
 
 let room = null; // { clients, send, note, pause }
@@ -48,16 +49,20 @@ const titleOf = ({ title, url }) => (title && !/^about:/.test(title) && !url.inc
 // started. Somebody who signs in with that name later on only gets to watch,
 // until the browser is moved to them on the admin page.
 const isOwner = (client) => Boolean(session?.owner && client.user.sessionId === session.owner);
-const steers = (client) => client.user.name === session?.controller && (session.controller !== session.admin || isOwner(client));
+// With `everyone`, all who are in the room can steer, also those who come later.
+const steers = (client) => session?.everyone || client.user.name === session?.controller && (session.controller !== session.admin || isOwner(client));
+const whoSteers = (s) => (s.everyone ? 'Everyone' : s.controller);
 
-// Addresses can contain sign-in codes, so only the person in control gets them whole.
+// Addresses can contain sign-in codes, so only the person in control gets them
+// whole. When that is everyone, only the admin does.
 function describe(client) {
   if (!session) return { type: 'browser', available, view, open: false };
   const mine = steers(client);
-  const show = (url) => (/^https?:/.test(url) ? (mine ? url : hostOf(url)) : '');
+  const whole = session.everyone ? isOwner(client) : mine;
+  const show = (url) => (/^https?:/.test(url) ? (whole ? url : hostOf(url)) : '');
   const page = session.pages.get(session.active);
   return {
-    type: 'browser', available, view, open: true, ready: session.ready, controller: session.controller, mine, owner: isOwner(client),
+    type: 'browser', available, view, open: true, ready: session.ready, controller: session.controller, everyone: session.everyone, mine, owner: isOwner(client),
     url: show(page?.url ?? ''), loading: Boolean(page?.loading), dialog: session.dialog,
     tabs: [...session.pages].map(([id, p]) => ({ id, title: titleOf(p), active: id === session.active })),
   };
@@ -70,8 +75,9 @@ function tell() {
     for (const c of room.clients) room.send(c, describe(c));
   }, 50);
 }
+// With everyone in control, this only concerns the one who did something last.
 const tellController = (msg) => {
-  for (const c of room.clients) if (steers(c)) room.send(c, msg);
+  for (const c of room.clients) if (session?.everyone ? c === session.actor : steers(c)) room.send(c, msg);
 };
 const complain = (text) => tellController({ type: 'error', text });
 
@@ -90,6 +96,13 @@ function showPicture(client, picture) {
     client.ws.send(now, { binary: true }, () => next());
   };
   next();
+}
+
+// Sound can't wait, so whoever is too far behind misses some of it.
+function sendSound(packet) {
+  for (const c of watchers()) {
+    if (c.wantsSound && c.ws.bufferedAmount < 400_000) c.ws.send(packet, { binary: true });
+  }
 }
 
 const watchers = () => [...room.clients].filter((c) => c.watchingBrowser);
@@ -115,7 +128,7 @@ function open(owner) {
   const waiting = new Map(); // id -> { resolve, reject }
   let lastId = 0;
   const s = {
-    controller: owner.user.name, admin: owner.user.name, owner: owner.user.sessionId, ready: false, pages: new Map(), active: null, casting: null, dialog: null, choices: null, picture: null,
+    controller: owner.user.name, admin: owner.user.name, owner: owner.user.sessionId, everyone: false, actor: null, holding: null, ready: false, pages: new Map(), active: null, casting: null, dialog: null, choices: null, picture: null,
     movesUnderWay: 0, lastUse: Date.now(),
     call(method, params = {}, sessionId) {
       return new Promise((resolve, reject) => {
@@ -169,6 +182,7 @@ async function start(owner) {
     await s.call('Browser.setDownloadBehavior', { behavior: 'deny', eventsEnabled: true });
     await s.call('Target.setDiscoverTargets', { discover: true });
     await s.call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    await s.call('Target.createTarget', { url: SOUND_PAGE, background: true });
   } catch (err) {
     if (session === s) close('The shared browser didn’t start. Try again in a moment.');
     console.error('Could not start the shared browser:', err.message);
@@ -206,13 +220,38 @@ function activate(s, id) {
   tell();
 }
 
+// The page that records the sound is a tab nobody sees.
+async function startSound(s, run, sessionId) {
+  s.soundPage = sessionId;
+  try {
+    await Promise.all([run('Runtime.enable'), run('Runtime.addBinding', { name: 'sendSound' }), run('Runtime.runIfWaitingForDebugger')]);
+    let state;
+    for (let tries = 0; tries < 50 && !state; tries++) {
+      await new Promise((r) => setTimeout(r, 200));
+      // Fails while the page is still loading.
+      const answer = await run('Runtime.evaluate', { expression: 'start()', awaitPromise: true, userGesture: true }).catch(() => null);
+      state = answer?.result.value;
+    }
+    if (state !== 'running') throw new Error(`the recorder is ${state ?? 'not loading'}`);
+  } catch (err) {
+    if (session === s) console.error('The shared browser has no sound:', err.message);
+  }
+}
+
 const events = {
+  'Runtime.bindingCalled'(s, { name, payload }, sessionId) {
+    if (sessionId !== s.soundPage || name !== 'sendSound') return;
+    s.lastUse = Date.now(); // watching something counts as use
+    sendSound(Buffer.from(payload, 'base64'));
+  },
   async 'Target.attachedToTarget'(s, { sessionId, targetInfo }) {
     const run = (method, params) => s.call(method, params, sessionId);
-    if (targetInfo.type !== 'page') {
+    // Chromium keeps some hidden pages of its own.
+    if (targetInfo.type !== 'page' || targetInfo.url.startsWith('chrome://')) {
       await run('Runtime.runIfWaitingForDebugger').catch(() => {});
       return;
     }
+    if (targetInfo.url === SOUND_PAGE) return startSound(s, run, sessionId);
     if (s.pages.size >= MOST_TABS) {
       s.call('Target.closeTarget', { targetId: targetInfo.targetId }).catch(() => {});
       return complain(`There can be up to ${MOST_TABS} tabs. Close one first.`);
@@ -260,6 +299,7 @@ const events = {
     page.title = '';
     const opened = !frame.unreachableUrl && !refusal(hostOf(page.url).replace(/:\d+$/, ''));
     if (opened && /^https?:/.test(page.url)) logSite(s, hostOf(page.url));
+    if (frame.unreachableUrl && frame.unreachableUrl === page.trying) return; // the next try is on its way
     if (frame.unreachableUrl || refusal(hostOf(page.url).replace(/:\d+$/, ''))) explain(page.url);
     tell();
     readTitle(s);
@@ -296,7 +336,7 @@ const events = {
     tell();
   },
   'Page.fileChooserOpened': () => complain('Files can’t be uploaded in the shared browser.'),
-  'Browser.downloadWillBegin': () => complain('That link is a download or a PDF, which the shared browser can’t open.'),
+  'Browser.downloadWillBegin': () => complain('Files can’t be downloaded in the shared browser.'),
 };
 
 // Pages can change their title whenever they like, so it is also looked up regularly.
@@ -319,9 +359,10 @@ function onList(url) {
 }
 
 function logSite(s, host, blocked = false) {
-  const address = [...room.clients].find(steers)?.address ?? '';
+  const by = s.everyone ? s.actor : [...room.clients].find(steers);
   const text = blocked ? `Shared browser: ${host} was blocked` : `Shared browser: ${host} was opened`;
-  logEvent(blocked ? 'alert' : 'info', address, `${text}. ${s.controller} had control`, `browser ${blocked} ${host} ${s.controller}`);
+  const who = s.everyone ? `Everyone had control, and ${by?.user.name ?? 'nobody'} used it last` : `${s.controller} had control`;
+  logEvent(blocked ? 'alert' : 'info', by?.address ?? '', `${text}. ${who}`, `browser ${blocked} ${host} ${who}`);
 }
 
 function explain(url) {
@@ -376,12 +417,14 @@ const doing = {
     const url = addressFrom(msg.url);
     if (!url) return complain('Only web addresses can be opened, such as example.com.');
     const typedScheme = /^https?:/i.test(String(msg.url).trim());
+    // Without "https://" in front, an old site without encryption is fine too.
+    const fallback = !typedScheme && url.startsWith('https://') && !refusal(new URL(url).hostname);
+    page.trying = fallback ? url : null;
     page.loading = true;
     tell();
     s.call('Page.navigate', { url }, page.sessionId).then(({ errorText }) => {
       page.loading = false;
-      // Without "https://" in front, an old site without encryption is fine too.
-      if (errorText && errorText !== 'net::ERR_ABORTED' && !typedScheme && url.startsWith('https://') && !refusal(new URL(url).hostname)) {
+      if (errorText && errorText !== 'net::ERR_ABORTED' && fallback) {
         s.call('Page.navigate', { url: url.replace('https:', 'http:') }, page.sessionId).catch(() => {});
       }
       tell();
@@ -394,6 +437,10 @@ const doing = {
     if (entry) await s.call('Page.navigateToHistoryEntry', { entryId: entry.id }, page.sessionId);
   },
   async mouse(s, page, msg, client) {
+    // Two people can't press or drag at the same time.
+    if (s.holding && s.holding.client !== client && s.holding.until > Date.now() && msg.kind !== 'wheel') return;
+    if (msg.kind === 'down') s.holding = { client, until: Date.now() + 5000 };
+    if (msg.kind === 'up') s.holding = null;
     const x = number(msg.x, WIDTH - 1);
     const y = number(msg.y, HEIGHT - 1);
     const modifiers = number(msg.modifiers, 15);
@@ -415,14 +462,16 @@ const doing = {
     if (button === 'left') {
       s.choices = await choicesAt(s, page, x, y);
       if (s.choices) {
+        s.choices.client = client;
         s.skipUp = true;
         return void room.send(client, { type: 'choices', x: x / WIDTH, y: y / HEIGHT, options: s.choices.options });
       }
     }
     return event('mousePressed', extra);
   },
-  async choose(s, page, msg) {
+  async choose(s, page, msg, client) {
     const { choices } = s;
+    if (choices?.client !== client) return;
     s.choices = null;
     if (!choices || !Number.isInteger(msg.index) || !choices.options[msg.index] || choices.options[msg.index].off) return;
     await s.call('Runtime.callFunctionOn', {
@@ -471,17 +520,20 @@ export const browserActions = {
   // hand it back to the admin.
   browserControl(client, msg) {
     if (!session) return;
+    const everyone = isOwner(client) && msg.everyone === true;
     const names = [...room.clients].map((c) => c.user.name);
-    const to = isOwner(client) ? (msg.name || session.admin) : steers(client) ? session.admin : null;
-    if (!to || !names.includes(to) || to === session.controller) return;
-    session.controller = to;
-    session.choices = null;
-    room.note(`${to} now controls the browser`);
-    logEvent('info', client.address, `${to} got control of the shared browser`);
+    const to = everyone ? session.admin
+      : isOwner(client) ? (msg.name || session.admin)
+        : steers(client) && !session.everyone ? session.admin : null;
+    if (!to || !names.includes(to) || (to === session.controller && everyone === session.everyone)) return;
+    Object.assign(session, { controller: to, everyone, actor: client, holding: null, choices: null });
+    room.note(everyone ? 'Everyone can now use the browser' : `${to} now controls the browser`);
+    logEvent('info', client.address, `${whoSteers(session)} got control of the shared browser`);
     tell();
   },
   browserWatch(client, msg) {
     client.watchingBrowser = Boolean(msg.on);
+    client.wantsSound = Boolean(msg.sound);
     if (!client.watchingBrowser) client.nextPicture = null;
     else if (session?.picture) showPicture(client, session.picture);
     updateScreencast();
@@ -490,6 +542,8 @@ export const browserActions = {
     const s = session;
     if (!s?.ready || !steers(client) || !Object.hasOwn(doing, msg.do)) return;
     s.lastUse = Date.now();
+    // Whoever only moves the mouse doesn't open anything.
+    if (msg.do !== 'mouse' || msg.kind === 'down') s.actor = client;
     if (queued > 200) return;
     queued++;
     const act = () => {
@@ -532,7 +586,7 @@ const shortId = (client) => client.user.sessionId.slice(0, 16);
 
 export function browserStatus() {
   const here = new Map(session ? adminsHere().map((c) => [shortId(c), { id: shortId(c), name: c.user.name, address: c.address, since: c.since, owner: isOwner(c) }]) : []);
-  return { available, open: Boolean(session), controller: session?.controller ?? null, admins: [...here.values()] };
+  return { available, open: Boolean(session), controller: session && whoSteers(session), admins: [...here.values()] };
 }
 
 // Somebody became an admin, or no longer is one.
@@ -561,7 +615,7 @@ export const adminBrowser = {
     const owner = adminsHere().find((c) => shortId(c) === id);
     if (!session || !owner) throw new HttpError(409, 'That sign-in is no longer in the room.');
     const { name, sessionId } = owner.user;
-    Object.assign(session, { owner: sessionId, admin: name, controller: name, choices: null });
+    Object.assign(session, { owner: sessionId, admin: name, controller: name, everyone: false, choices: null });
     logEvent('info', address, `${name} got control of the shared browser`);
     checkOwner();
     tell();

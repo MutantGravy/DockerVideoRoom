@@ -41,6 +41,24 @@ const sendPlaylist = () => broadcast({ type: 'playlist', videos: db.videos });
 let chat = [];
 let chatTimer = null;
 
+// Nobody is sent what was said before they came. A visit belongs to one sign-in
+// and outlasts a reload or a short dropout: session id -> { from, timer }.
+const visits = new Map();
+let chatCount = 0;
+
+function startVisit(sessionId) {
+  if (!visits.has(sessionId)) visits.set(sessionId, { from: chatCount, timer: null });
+  const visit = visits.get(sessionId);
+  clearTimeout(visit.timer);
+  return chat.filter((m) => m.number > visit.from);
+}
+function endVisit(sessionId) {
+  const visit = visits.get(sessionId);
+  if (!visit || [...clients].some((c) => c.user.sessionId === sessionId)) return;
+  clearTimeout(visit.timer);
+  visit.timer = setTimeout(() => visits.delete(sessionId), CHAT_GRACE_MS);
+}
+
 function forgetChatWhenEmpty() {
   clearTimeout(chatTimer);
   // The grace period keeps the chat through a reload or a short dropout.
@@ -48,7 +66,7 @@ function forgetChatWhenEmpty() {
 }
 
 function addChat(entry) {
-  const msg = { id: crypto.randomUUID(), at: Date.now(), ...entry };
+  const msg = { id: crypto.randomUUID(), number: ++chatCount, at: Date.now(), ...entry };
   chat.push(msg);
   if (chat.length > config.chatLimit) chat.shift();
   broadcast({ type: 'chat', message: msg });
@@ -393,7 +411,8 @@ function discard(video) {
 }
 
 export function clearPlaylist(user) {
-  // Pages stop their own uploads when they hear this.
+  // The chat names videos too. Pages empty theirs and stop their own uploads when they hear this.
+  chat = [];
   broadcast({ type: 'cleared' });
   resumeWhenJoined = false;
   setPlayback({ videoId: null, playing: false, position: 0, ended: false });
@@ -403,7 +422,7 @@ export function clearPlaylist(user) {
   save();
   sendLists();
   sendPlaylist();
-  note(`${user.name} cleared the playlist`);
+  note(`${user.name} cleared the playlist and the chat`);
 }
 
 // ---------- lighter versions for slow connections ----------
@@ -564,9 +583,10 @@ function join(ws, user, address) {
     resumeWhenJoined = false;
     if (findVideo(pb.videoId)?.status === 'ready' && !pb.ended) setPlayback({ playing: true }, { quiet: true });
   }
+  const seen = startVisit(user.sessionId);
   send(client, {
     type: 'welcome', me: { name: user.name, admin: user.admin },
-    videos: db.videos, chat, people: people(), playback: playbackMessage(), youtube: youtubeReady(), lists: listInfo(),
+    videos: db.videos, chat: seen, people: people(), playback: playbackMessage(), youtube: youtubeReady(), lists: listInfo(),
   });
   sendPeople();
   browserJoined(client);
@@ -584,6 +604,7 @@ function join(ws, user, address) {
   });
   ws.on('close', () => {
     clients.delete(client);
+    endVisit(client.user.sessionId);
     sendPeople();
     browserLeft();
     roomMaybeEmpty();
@@ -594,6 +615,9 @@ function join(ws, user, address) {
 // Keeps a device connected when it gets a new session.
 export function moveSession(from, to) {
   for (const c of clients) if (c.user.sessionId === from) c.user.sessionId = to;
+  if (visits.has(from)) visits.set(to, { from: visits.get(from).from, timer: null });
+  visits.delete(from);
+  endVisit(to);
   moveOwner(from, to);
 }
 

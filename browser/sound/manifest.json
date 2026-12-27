@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Room sound",
+  "version": "1.0",
+  "description": "Hands the sound of all tabs to the room.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9UwyyG3KZBgB7p4jUc5z/glVZL4BuzLz1JSa3giINKKXSkguSAK9LaxFbAMgX4HxD7gj7vWDo7RDxqx4oZxPIdFY8I8bYRhiKje+Ict2+kshyl3OoePOZ7lTb4/Hp5CG78booyh4sZfylRrOTTm0GAsjPo4M7sSSc3+sWKywQ/E6fGm2d5eqgvA+1PqaKc6f/NPGwJC2DttYUVTRvjK3HeXaXzfJepfS9nJOurh8nDVVME42D7OwpdKUvdgT/VShxdtuwYljTCwD/J9RqbXEDpK3eqkGD4NdbMb8xeJ8El9DV/cZGaEwmqF/6SrqyEbx00QS47Cif0ugH+ywEx5e4wIDAQAB",
+  "permissions": ["tabCapture"]
+}

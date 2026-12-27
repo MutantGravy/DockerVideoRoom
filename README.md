@@ -70,7 +70,7 @@ To update, get the new source, build the image again and redeploy the stack unde
   repackaged, which is quick. Everything else is converted, and a long film can take a while.
 - Videos are stored on the server in the `room-data` volume. The original is deleted after conversion.
 - The admin can delete all of them at once with **Clear All**, at the top of the playlist in the room. That also stops uploads,
-  downloads and conversions that are still running.
+  downloads and conversions that are still running, and empties the chat for everyone.
 - While converting, a video needs about twice its size: about 60 GB free for a 30 GB file. Uploads that wouldn't fit are refused.
 - Afterwards the server makes lighter versions (720p and 480p) in the background, for phones and slow connections. Videos can be
   watched meanwhile. Together they add up to about 1.7 GB per hour of video, and they are skipped where the video is already light
@@ -94,21 +94,24 @@ Open **YouTube and updates** on the admin page and download yt-dlp and Deno. Eve
 
 ## Shared web browser
 
-The **Web Browser** tab shows one browser to everyone in the room, live. It runs on the server.
+The **Web Browser** tab shows one browser to everyone in the room, live and with sound. It runs on the server.
 
 - An admin signs in to the room and then starts it on the admin page, so it can't be started from outside the home network, even with the admin's password. That admin has control
-  first, can give it to one person at a time and can take it back. The tab the admin picks is shown to everyone.
+  first, can give it to one person or, with **Everyone**, to all who are in the room or join later, and can take it back at any time. The tab the admin picks is shown to everyone.
 - **Websites see your home's internet address.** Only give control to people you trust. On the admin page you can list the sites that are allowed;
   pages on all others are then blocked.
 - The security log keeps the names of the sites that were opened and who had control, but not whole addresses or what was typed.
+  When everyone is in control, it names the person who used the browser last before the site opened.
 - **Everyone sees what is on the page.** Don't open anything private that the others shouldn't see. The full web address is shown
-  only to the person in control, because it can contain sign-in codes.
+  only to the person in control, because it can contain sign-in codes. When everyone is in control, only the admin sees it.
+- Each person has their own volume and mute. The sound only plays on the Web Browser tab, and phones may ask for a tap first.
 - Sign-ins, cookies and history are kept in memory only. They are gone when the admin closes the browser, a minute after the admin
   leaves, after half an hour without use, or when the server restarts.
 - It only reaches public websites over IPv4. The home network, the server itself and the admin page are blocked: the browser's
   container has no network, and the room fetches pages for it after checking every address.
-- There is no sound, and downloads, uploads and PDFs don't work in it. Some sites may refuse it or ask for proof that you aren't a robot.
-- It uses about 100 MB of memory with a simple page and more with large sites, up to a limit of 2 GB. When nobody has it open it uses almost nothing.
+- PDFs open in it, but downloads and uploads don't work. Some sites may refuse it or ask for proof that you aren't a robot.
+- Sound takes about 0.4 Mbit/s per person, and only while something can be heard.
+- It takes up to about 750 MB of disk space, about 270 MB of memory with a simple page, and more with large sites, up to a limit of 2 GB. When nobody has it open it uses almost nothing.
 - Don't want it? Remove the `browser` part from `docker-compose.yml`, and the tab disappears. It isn't in `portainer-stack.yaml`.
 
 ## Updates
@@ -116,8 +119,8 @@ The **Web Browser** tab shows one browser to everyone in the room, live. It runs
 
 - **yt-dlp, Deno and FFmpeg:** press Update on the admin page. A download is checked against its published checksum and tried out first, and
   the old version stays if anything is wrong. If YouTube links stop working, update yt-dlp first.
-- **The shared browser** (Chromium) gets security fixes often, so update it regularly: pull `chromedp/headless-shell:stable` and redeploy, in the same
-  way as for Node.js below.
+- **The shared browser** (Chromium) gets security fixes often, so update it regularly: it comes from Debian, and a newer
+  `node:lts-slim` makes the next build fetch the newest one. See Node.js below.
 - **Node.js and Debian** are part of the container. The admin page says when a newer Node.js is out. To get it:
   - In Portainer, open Images and pull `node:lts-slim`. Then open the stack and choose Pull and redeploy.
   - With Docker Compose, run `docker compose build --pull` and then `docker compose up -d`.
@@ -130,6 +133,7 @@ The **Web Browser** tab shows one browser to everyone in the room, live. It runs
   catches up by playing slightly faster, and only jumps when far behind. The room never waits for them.
 - Videos stay in the playlist. The person who added one, or the admin, can remove it, which deletes it from the server.
 - When everyone leaves, the video pauses. It carries on when someone returns.
+- People see only the chat from after they joined. A reload or a dropout of up to a minute loses nothing.
 - The chat is never saved. It is cleared a minute after the last person leaves, and when the server restarts.
 
 ## License

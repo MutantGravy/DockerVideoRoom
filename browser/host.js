@@ -10,6 +10,8 @@ import os from 'node:os';
 
 const LINK = process.env.LINK_DIR || '/link';
 const PROXY_PORT = 3128;
+const SOUND = '/app/sound';
+const SOUND_ID = 'pfjdacjcmekkhaaanljgnjcdpifflagb'; // follows from the key in its manifest.json
 
 const relay = net.createServer((page) => {
   const out = net.connect(`${LINK}/proxy.sock`);
@@ -26,14 +28,17 @@ let endCurrent = null;
 function startSession(room) {
   endCurrent?.();
   const profile = fs.mkdtempSync('/tmp/session-');
-  const child = spawn('/headless-shell/headless-shell', [
+  const child = spawn('/usr/lib/chromium/chromium', [
+    '--headless=new',
     '--remote-debugging-pipe', `--user-data-dir=${profile}`, `--disk-cache-dir=${profile}/cache`, '--disk-cache-size=100000000',
     // Its own sandbox needs rights that containers don't have. This container takes its place.
     '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-3d-apis',
     `--proxy-server=http://127.0.0.1:${PROXY_PORT}`, '--proxy-bypass-list=<-loopback>',
     '--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-breakpad',
-    '--disable-features=Translate,MediaRouter,OptimizationHints', '--password-store=basic', '--mute-audio',
+    '--disable-features=Translate,MediaRouter,OptimizationHints', '--password-store=basic',
+    // The part that records the sound, and the permission to do so without a click.
+    `--load-extension=${SOUND}`, `--allowlisted-extension-id=${SOUND_ID}`,
     '--window-size=1280,800', '--lang=en-US', 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], detached: true, env: { HOME: profile, TMPDIR: profile, LANG: 'C.UTF-8' } });
   try {

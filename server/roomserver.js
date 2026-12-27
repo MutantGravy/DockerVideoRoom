@@ -19,6 +19,7 @@ const PAGES = {
   '/app.js': 'app.js',
   '/style.css': 'style.css',
   '/hls.js': 'hls.js',
+  '/sound.js': 'sound.js',
   '/hls-LICENSE.txt': 'hls-LICENSE.txt',
   '/font.woff2': 'font.woff2',
   '/font-LICENSE.txt': 'font-LICENSE.txt',

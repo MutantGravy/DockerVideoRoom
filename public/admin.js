@@ -269,7 +269,7 @@ function renderBans(bans) {
 function renderBrowser({ available, open, controller, admins }) {
   $('browser-state').textContent = !available
     ? 'Not available, because its container isn’t running. It comes with docker-compose.yml.'
-    : open ? `It is open, and ${controller} has control.` : 'It is closed.';
+    : open ? `It is open, and ${controller === 'Everyone' ? 'everyone' : controller} has control.` : 'It is closed.';
   $('browser-start').hidden = open;
   $('browser-start').disabled = !available;
   $('browser-close').hidden = !open;

@@ -36,8 +36,7 @@ see `/usr/local/LICENSE` in the image. Debian packages have theirs in `/usr/shar
 
 ### Chromium, for the shared web browser
 
-The second image, `video-streaming-room-browser`, is based on `chromedp/headless-shell:stable`
-([build files](https://github.com/chromedp/docker-headless-shell), MIT License). It contains Chromium's headless shell, which is under
+The second image, `video-streaming-room-browser`, is based on `node:lts-slim` too and adds Debian's `chromium` package. Chromium is under
 the BSD 3-Clause License, with parts under other open source licenses such as the LGPL, MIT, Apache-2.0 and MPL. Chromium lists them all
 on its page `chrome://credits`, and the source code is at <https://source.chromium.org>. The room starts it as a separate program and only exchanges messages with it. If you share
 a built image, pass on those licenses with it. The image also contains Node.js and Debian packages, as described above.
