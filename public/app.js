@@ -242,6 +242,11 @@ const handlers = {
     applyPlayback();
     watchBrowser(true);
   },
+  me(msg) {
+    me = msg.me;
+    renderPlaylist();
+    renderBrowser();
+  },
   pong(msg) {
     const trip = performance.now() - msg.sent;
     // The quickest round trip gives the most accurate clock comparison.
@@ -1089,7 +1094,7 @@ function renderBrowser() {
   $('browser-off').hidden = Boolean(browser.open && browser.ready);
   $('browser-on').hidden = !browser.open || !browser.ready;
   $('browser-off-text').textContent = browser.open ? 'Opening the browser…'
-    : me?.admin ? 'To open the shared browser, press Start on the admin page, on your home network. Everyone in the room then sees the page you open, including anything private on it.'
+    : me?.admin ? 'To open the shared browser, press “Start the browser” on the admin page, on your home network. Everyone in the room then sees the page you open, including anything private on it.'
       : 'The admin hasn’t opened the shared browser yet.';
   watchBrowser();
   if (!browser.open) {
@@ -1125,7 +1130,9 @@ function renderBrowser() {
     return li;
   }));
 
-  $('browser-who').textContent = mine ? 'You are in control' : `${browser.controller} is in control`;
+  $('browser-address').placeholder = mine ? 'Search or type a web address' : 'You can only watch at the moment';
+  $('browser-who').textContent = mine ? 'You are in control'
+    : `${browser.controller} is in control${browser.controller === me?.name ? ' on another sign-in. To use this one, choose it on the admin page' : ''}`;
   $('browser-keyboard').hidden = !mine || !matchMedia('(pointer: coarse)').matches;
   $('browser-close').hidden = !browser.owner;
   $('browser-return').hidden = !mine || browser.owner;

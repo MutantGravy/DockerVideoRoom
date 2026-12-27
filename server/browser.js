@@ -44,10 +44,11 @@ const hostOf = (url) => {
 // A page without a title is called by its address, which not everyone may see.
 const titleOf = ({ title, url }) => (title && !/^about:/.test(title) && !url.includes(title) ? title : hostOf(url)) || 'New tab';
 
-// `owner` is the admin's sign-in that was in the room when the browser was
-// started. Somebody who signs in as the admin later on only gets to watch.
+// `owner` is one sign-in of an admin who was in the room when the browser was
+// started. Somebody who signs in with that name later on only gets to watch,
+// until the browser is moved to them on the admin page.
 const isOwner = (client) => Boolean(session?.owner && client.user.sessionId === session.owner);
-const steers = (client) => client.user.name === session?.controller && (!client.user.admin || isOwner(client));
+const steers = (client) => client.user.name === session?.controller && (session.controller !== session.admin || isOwner(client));
 
 // Addresses can contain sign-in codes, so only the person in control gets them whole.
 function describe(client) {
@@ -109,12 +110,12 @@ function updateScreencast() {
 
 // ---------- the connection to the browser ----------
 
-function open(name) {
+function open(owner) {
   const socket = net.connect(file);
   const waiting = new Map(); // id -> { resolve, reject }
   let lastId = 0;
   const s = {
-    controller: name, admin: name, owner: null, ready: false, pages: new Map(), active: null, casting: null, dialog: null, choices: null, picture: null,
+    controller: owner.user.name, admin: owner.user.name, owner: owner.user.sessionId, ready: false, pages: new Map(), active: null, casting: null, dialog: null, choices: null, picture: null,
     movesUnderWay: 0, lastUse: Date.now(),
     call(method, params = {}, sessionId) {
       return new Promise((resolve, reject) => {
@@ -156,8 +157,8 @@ function open(name) {
   return s;
 }
 
-async function start(name) {
-  const s = open(name);
+async function start(owner) {
+  const s = open(owner);
   session = s;
   tell();
   const giveUp = setTimeout(() => session === s && close('The shared browser didn’t start. Try again in a moment.'), 30_000);
@@ -504,10 +505,9 @@ export const browserActions = {
 
 // ---------- people coming and going ----------
 
-// Finds the admin in the room, and closes the browser if they stay away.
+// Closes the browser if the admin who has it stays away.
 function checkOwner() {
   if (!session) return;
-  session.owner ??= [...room.clients].findLast((c) => c.user.name === session.admin)?.user.sessionId ?? null;
   if ([...room.clients].some(isOwner)) {
     clearTimeout(adminTimer);
     adminTimer = null;
@@ -526,17 +526,43 @@ export function browserJoined(client) {
   room.send(client, describe(client));
 }
 
-export const browserStatus = () => ({ available, open: Boolean(session), controller: session?.controller ?? null });
+const adminsHere = () => [...room.clients].filter((c) => c.user.admin);
+// Tells two sign-ins apart on the admin page without giving away either.
+const shortId = (client) => client.user.sessionId.slice(0, 16);
+
+export function browserStatus() {
+  const here = new Map(session ? adminsHere().map((c) => [shortId(c), { id: shortId(c), name: c.user.name, address: c.address, since: c.since, owner: isOwner(c) }]) : []);
+  return { available, open: Boolean(session), controller: session?.controller ?? null, admins: [...here.values()] };
+}
+
+// Somebody became an admin, or no longer is one.
+export function browserRoles() {
+  if ([...room.clients].some((c) => isOwner(c) && !c.user.admin)) close('The shared browser was closed');
+  tell();
+}
 
 export const adminBrowser = {
   start(name, address) {
     if (!available) throw new HttpError(409, 'The shared browser’s container isn’t running.');
     if (session) return;
+    // The one who pressed the button, if possible from the same place.
+    const fits = (c) => (c.user.name === name ? 2 : 0) + (c.address === address ? 1 : 0);
+    const owner = adminsHere().sort((a, b) => fits(a) - fits(b)).at(-1);
+    if (!owner) throw new HttpError(409, 'No admin is in the room. Sign in to the room with an admin’s username first, then start the browser.');
     view = 'browser';
     room.pause();
-    room.note(`${name} opened the shared browser`);
+    room.note(`${owner.user.name} opened the shared browser`);
     logEvent('info', address, `${name} opened the shared browser`);
-    start(name);
+    start(owner);
+    checkOwner();
+    tell();
+  },
+  moveTo(id, address) {
+    const owner = adminsHere().find((c) => shortId(c) === id);
+    if (!session || !owner) throw new HttpError(409, 'That sign-in is no longer in the room.');
+    const { name, sessionId } = owner.user;
+    Object.assign(session, { owner: sessionId, admin: name, controller: name, choices: null });
+    logEvent('info', address, `${name} got control of the shared browser`);
     checkOwner();
     tell();
   },

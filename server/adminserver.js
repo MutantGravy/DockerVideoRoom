@@ -6,7 +6,7 @@ import * as auth from './auth.js';
 import { adminBrowser, browserStatus } from './browser.js';
 import { handler, HttpError, json, readJson, sendPage, startTimeouts } from './http.js';
 import { letsEncryptStatus, requestCertificate, stopRenewing } from './letsencrypt.js';
-import { dropStaleSessions } from './room.js';
+import { dropStaleSessions, rolesChanged } from './room.js';
 import {
   changePorts, confirmAdminPort, portStatus, readPort, readPorts,
 } from './ports.js';
@@ -47,7 +47,8 @@ function checkSetupHost(req) {
   throw new HttpError(403, 'For setup, open this page using the server’s IP address.');
 }
 
-const status = () => ({
+const status = (me) => ({
+  me,
   settings: db.settings,
   users: auth.listUsers(),
   certificate: tlsInfo(),
@@ -111,7 +112,7 @@ async function setup(req, res) {
   save();
   auth.openSession(req, res, username, 'admin');
   logEvent('info', clientAddress(req), `Setup finished. ${username} is the admin`);
-  json(res, 200, status());
+  json(res, 200, status(username));
 }
 const NAME_HELP = 'Use 1 to 30 letters, numbers, spaces, dots or dashes for the username.';
 
@@ -128,11 +129,11 @@ async function login(req, res) {
   if (!name || !auth.isAdmin(name)) {
     logEvent('alert', clientAddress(req), 'Wrong sign-in on the admin page', 'admin sign-in');
   }
-  if (!name || !auth.isAdmin(name)) throw new HttpError(401, 'That isn’t the admin’s username and password.');
+  if (!name || !auth.isAdmin(name)) throw new HttpError(401, 'That isn’t an admin’s username and password.');
   auth.attemptSucceeded(attempt, address);
   auth.openSession(req, res, name, 'admin');
   logEvent('info', clientAddress(req), `${name} signed in to the admin page`);
-  json(res, 200, status());
+  json(res, 200, status(name));
 }
 
 async function saveSettings(body) {
@@ -258,6 +259,9 @@ async function route(req, res) {
     case 'POST /api/browser/close':
       adminBrowser.close(user.name);
       break;
+    case 'POST /api/browser/owner':
+      adminBrowser.moveTo(text((await readJson(req)).id, 100), clientAddress(req));
+      break;
     case 'POST /api/browser/sites':
       db.settings.browserSites = readSites((await readJson(req)).sites);
       save();
@@ -285,24 +289,39 @@ async function route(req, res) {
       if (auth.userExists(name)) throw new HttpError(400, 'That username is already taken.');
       const invite = auth.inviteUser(name, readInviteDays(body.days));
       logEvent('info', clientAddress(req), `The admin created an invite for ${name}`);
-      return json(res, 200, { ...status(), invite });
+      return json(res, 200, { ...status(user.name), invite });
+    }
+    case 'POST /api/users/admin': {
+      const body = await readJson(req);
+      const name = text(body.username, 100);
+      const person = auth.listUsers().find((u) => u.name === name);
+      if (!person) throw new HttpError(404, 'That user no longer exists.');
+      // Whoever is here stays an admin, so there is always one left.
+      if (name === user.name) throw new HttpError(400, 'Another admin has to do that for you.');
+      if (person.status !== 'active') throw new HttpError(400, `${name} has to use their invite code first.`);
+      const admin = body.admin === true;
+      auth.setAdmin(name, admin);
+      rolesChanged();
+      logEvent('info', clientAddress(req), admin ? `${user.name} made ${name} an admin` : `${user.name} made ${name} a normal user again`);
+      break;
     }
     case 'POST /api/users/reset':
     case 'POST /api/users/remove': {
       const body = await readJson(req);
       const name = text(body.username, 100);
       if (!auth.userExists(name)) throw new HttpError(404, 'That user no longer exists.');
-      if (auth.isAdmin(name)) throw new HttpError(400, 'Change your own password further down this page.');
+      if (name.toLowerCase() === user.name.toLowerCase()) throw new HttpError(400, 'Change your own password further down this page.');
+      if (auth.isAdmin(name)) throw new HttpError(400, `${name} is an admin. Press “Not an admin” first.`);
       const invite = pathname.endsWith('reset') ? auth.inviteUser(name, readInviteDays(body.days)) : undefined;
       if (!invite) auth.removeUser(name);
       dropStaleSessions();
       logEvent('info', clientAddress(req), invite ? `The admin reset the password of ${name}` : `The admin removed ${name}`);
-      return json(res, 200, { ...status(), invite });
+      return json(res, 200, { ...status(user.name), invite });
     }
     default:
       throw new HttpError(404, 'Not found');
   }
-  json(res, 200, status());
+  json(res, 200, status(user.name));
 }
 
 const server = http.createServer(handler(route));

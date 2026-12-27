@@ -44,8 +44,10 @@ To update, get the new source, build the image again and redeploy the stack unde
 - New passwords need at least 12 characters. Easily guessed ones, and those containing the username, are refused. Older passwords keep
   working until they are changed or reset.
 - Passwords are stored only as scrambled fingerprints, so nobody can look them up, including the admin.
+- **Make admin** gives somebody full access: the admin page, the shared browser and all videos. A new admin starts as a normal person with an
+  invite code. The admin account from the setup works in the room too.
 - **Forgot the admin password?** Open a shell in the container, run `touch /data/reset-admin`, and restart the
-  container. The admin page then asks you to set up the admin account again. Everything else stays.
+  container. That deletes all admin accounts, and the admin page asks you to set one up again. Everything else stays.
 
 ## Certificates
 
@@ -94,7 +96,7 @@ Open **YouTube and updates** on the admin page and download yt-dlp and Deno. Eve
 
 The **Web Browser** tab shows one browser to everyone in the room, live. It runs on the server.
 
-- The admin starts it on the admin page, so it can't be started from outside the home network, even with the admin's password. The admin has control
+- An admin signs in to the room and then starts it on the admin page, so it can't be started from outside the home network, even with the admin's password. That admin has control
   first, can give it to one person at a time and can take it back. The tab the admin picks is shown to everyone.
 - **Websites see your home's internet address.** Only give control to people you trust. On the admin page you can list the sites that are allowed;
   pages on all others are then blocked.

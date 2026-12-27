@@ -81,6 +81,7 @@
     </div>
     <p class="error" id="users-error" role="alert"></p>
     <ul id="users"></ul>
+    <p>An admin can use this page and the shared browser, and delete every video. Give that only to people you trust, with a strong password.</p>
   </section>
 
   <section>
@@ -146,7 +147,11 @@
     <button id="browser-start" class="primary">Start the browser</button>
     <button id="browser-close" hidden>Close the browser</button>
     <p id="browser-error" class="error" role="alert"></p>
-    <p>It can only be started here, so nobody outside your home can open it, even with your room password. Websites see your home’s internet address, so only give control to people you trust. It closes a minute after you leave the room, or after half an hour without use.</p>
+    <div id="browser-admins" hidden>
+      <p>These admins are in the room. One of them has the browser:</p>
+      <ul></ul>
+    </div>
+    <p>It can only be started here, so nobody outside your home can open it, even with your room password. Websites see your home’s internet address, so only give control to people you trust. Sign in to the room as an admin before you start it. It closes a minute after you leave the room, or after half an hour without use.</p>
     <form id="sites-form">
       <label>Allowed sites, one per line <textarea name="sites" rows="4" placeholder="Empty: every public website" autocapitalize="none" spellcheck="false"></textarea></label>
       <p>With a list, pages on all other sites are blocked. A site’s subdomains are included. If signing in leads to a site that isn’t listed, the room shows its name so that you can add it.</p>

@@ -104,7 +104,7 @@ function render(next, { settings = false } = {}) {
   $('le-port').textContent = `Your outside port is ${state.settings.outsidePort}, but Let’s Encrypt only checks port 443. Forward port 443 to the room as well, or upload your own certificate.`;
   $('le-port').hidden = state.settings.outsidePort === 443;
   $('settings-form').elements.address.placeholder = roomAddress().replace(/:\d+$/, '') || 'https://watch.example.com';
-  $('password-form').elements.username.value = state.users.find((u) => u.admin)?.name ?? '';
+  $('password-form').elements.username.value = state.me;
   if (next.invite) showInvite(next.invite);
   show('admin');
 }
@@ -187,13 +187,17 @@ function renderUsers() {
   $('users').replaceChildren(...state.users.map((u) => {
     const li = el('li');
     const who = el('div', 'who', u.name);
-    who.append(el('span', '', u.admin ? 'Admin'
+    who.append(el('span', '', u.name === state.me ? 'Admin, this is you'
+      : u.admin ? 'Admin'
       : u.status === 'active' ? 'Has a password'
         : u.status === 'invited' ? `Hasn’t used their invite code yet. It ${u.expires === null ? 'has no time limit' : `works until ${day(u.expires)}`}`
           : 'Their invite code has expired'));
     li.append(who);
+    const role = (admin) => () => api('POST', '/api/users/admin', { username: u.name, admin });
+    if (u.admin && u.name !== state.me) li.append(confirmButton('Not an admin', 'Make a normal user?', role(false)));
     if (!u.admin) {
       const active = u.status === 'active';
+      if (active) li.append(confirmButton('Make admin', 'Give full access?', role(true)));
       li.append(
         confirmButton(active ? 'Reset password' : 'New code', active ? 'Sign out and reset?' : 'Replace code?', () => {
           return api('POST', '/api/users/reset', { username: u.name, days: inviteDays() });
@@ -262,13 +266,35 @@ function renderBans(bans) {
 
 // ---------- shared web browser ----------
 
-function renderBrowser({ available, open, controller }) {
+function renderBrowser({ available, open, controller, admins }) {
   $('browser-state').textContent = !available
     ? 'Not available, because its container isn’t running. It comes with docker-compose.yml.'
     : open ? `It is open, and ${controller} has control.` : 'It is closed.';
   $('browser-start').hidden = open;
   $('browser-start').disabled = !available;
   $('browser-close').hidden = !open;
+  // Only needed when an admin is in the room more than once, or there are several.
+  $('browser-admins').hidden = admins.length < 1 || (admins.length === 1 && admins[0].owner);
+  $('browser-admins').querySelector('ul').replaceChildren(...admins.map((a) => {
+    const li = el('li');
+    const who = el('div', 'who', a.name);
+    who.append(el('span', '', `From ${a.address}, in the room since ${when(a.since)}`));
+    li.append(who);
+    if (a.owner) li.append(el('span', '', 'Has the browser'));
+    else {
+      const move = el('button', '', 'Give the browser');
+      move.addEventListener('click', async () => {
+        $('browser-error').textContent = '';
+        try {
+          render(await api('POST', '/api/browser/owner', { id: a.id }));
+        } catch (err) {
+          $('browser-error').textContent = err.message;
+        }
+      });
+      li.append(move);
+    }
+    return li;
+  }));
 }
 for (const action of ['start', 'close']) {
   $(`browser-${action}`).addEventListener('click', async () => {

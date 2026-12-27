@@ -3,10 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
-import { browserActions, browserJoined, browserLeft, moveOwner, startBrowser, stopBrowser } from './browser.js';
+import { browserActions, browserJoined, browserLeft, browserRoles, moveOwner, startBrowser, stopBrowser } from './browser.js';
 import { config } from './config.js';
 import { convert, lighterPlan, makeLighter } from './convert.js';
-import { currentUser, sessionValid } from './auth.js';
+import { currentUser, isAdmin, sessionValid } from './auth.js';
 import { HttpError } from './http.js';
 import { clientAddress, logEvent } from './security.js';
 import { db, save } from './store.js';
@@ -556,7 +556,7 @@ export function handleUpgrade(req, socket, head) {
 }
 
 function join(ws, user, address) {
-  const client = { ws, user, address, alive: true, recent: [] };
+  const client = { ws, user, address, since: Date.now(), alive: true, recent: [] };
   clients.add(client);
   clearTimeout(emptyTimer);
   clearTimeout(chatTimer);
@@ -595,6 +595,17 @@ function join(ws, user, address) {
 export function moveSession(from, to) {
   for (const c of clients) if (c.user.sessionId === from) c.user.sessionId = to;
   moveOwner(from, to);
+}
+
+// Somebody became an admin on the admin page, or no longer is one.
+export function rolesChanged() {
+  for (const c of clients) {
+    const { name } = c.user;
+    c.user.admin = isAdmin(name);
+    send(c, { type: 'me', me: { name, admin: c.user.admin } });
+  }
+  sendLists();
+  browserRoles();
 }
 
 // Drops people whose connection died or whose account was changed or removed.

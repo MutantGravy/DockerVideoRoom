@@ -334,9 +334,9 @@ progress::-moz-progress-bar { background: var(--coral); }
 .fields button { justify-self: start; }
 .line { display: flex; gap: 10px; align-items: end; }
 .line label { flex: 1; }
-#users li, #tools li { display: flex; align-items: center; gap: 6px; padding: 9px 0; border-top: 1px solid var(--line); }
-#users .who, #tools .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#users .who span, #tools .who span { display: block; color: var(--soft); font-size: 14px; }
+#users li, #tools li, #browser-admins li { display: flex; align-items: center; gap: 6px; padding: 9px 0; border-top: 1px solid var(--line); }
+#users .who, #tools .who, #browser-admins .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#users .who span, #tools .who span, #browser-admins .who span { display: block; color: var(--soft); font-size: 14px; }
 #tools .who .good { color: #a9e5c0; }
 #tools .who .error { color: #ffb3a1; }
 #tools .who .error:empty { display: none; }
@@ -381,8 +381,8 @@ input::file-selector-button { font: inherit; color: var(--text); background: var
   .line .short { flex: 1 1 100px; }
   .fields { grid-template-columns: 1fr; }
   .admin section { margin: 12px 8px; padding: 16px; }
-  #users li, #tools li { flex-wrap: wrap; }
-  #users .who, #tools .who { flex-basis: 100%; }
+  #users li, #tools li, #browser-admins li { flex-wrap: wrap; }
+  #users .who, #tools .who, #browser-admins .who { flex-basis: 100%; }
 }
 
 .stage:fullscreen { border-radius: 0; }

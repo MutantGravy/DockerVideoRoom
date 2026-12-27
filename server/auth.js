@@ -21,9 +21,8 @@ const key = (name) => name.trim().toLowerCase();
 // ---------- people ----------
 
 const findUser = (name) => (Object.hasOwn(db.users, key(name)) ? db.users[key(name)] : null);
-const findAdmin = () => Object.values(db.users).find((u) => u.admin);
 
-export const setupDone = () => Boolean(findAdmin()?.hash);
+export const setupDone = () => Object.values(db.users).some((u) => u.admin && u.hash);
 export const isAdmin = (name) => Boolean(findUser(name)?.admin);
 export const userExists = (name) => Boolean(findUser(name));
 export const validName = (name) => /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,29}$/u.test(name);
@@ -69,6 +68,13 @@ export async function createAdmin(name, password) {
 export async function changePassword(name, password) {
   const secret = await hashPassword(password);
   Object.assign(findUser(name), secret);
+  save();
+}
+
+export function setAdmin(name, admin) {
+  const user = findUser(name);
+  if (admin) user.admin = true;
+  else delete user.admin;
   save();
 }
 
