@@ -9,7 +9,7 @@ It has two addresses:
 
 ## Installing
 
-The server needs Docker on Linux, because the room uses host networking. The first build downloads Node.js and FFmpeg.
+The server needs Docker on Linux, because the room uses host networking. The first build downloads Node.js, FFmpeg and the shared browser.
 
 **With Docker Compose:**
 
@@ -90,10 +90,32 @@ Open **YouTube and updates** on the admin page and download yt-dlp and Deno. Eve
   because YouTube may block accounts that are used for downloading.
 - Download only what you are allowed to. YouTube's terms generally don't permit downloading without permission.
 
+## Shared web browser
+
+The **Web Browser** tab shows one browser to everyone in the room, live. It runs on the server.
+
+- The admin starts it on the admin page, so it can't be started from outside the home network, even with the admin's password. The admin has control
+  first, can give it to one person at a time and can take it back. The tab the admin picks is shown to everyone.
+- **Websites see your home's internet address.** Only give control to people you trust. On the admin page you can list the sites that are allowed;
+  pages on all others are then blocked.
+- The security log keeps the names of the sites that were opened and who had control, but not whole addresses or what was typed.
+- **Everyone sees what is on the page.** Don't open anything private that the others shouldn't see. The full web address is shown
+  only to the person in control, because it can contain sign-in codes.
+- Sign-ins, cookies and history are kept in memory only. They are gone when the admin closes the browser, a minute after the admin
+  leaves, after half an hour without use, or when the server restarts.
+- It only reaches public websites over IPv4. The home network, the server itself and the admin page are blocked: the browser's
+  container has no network, and the room fetches pages for it after checking every address.
+- There is no sound, and downloads, uploads and PDFs don't work in it. Some sites may refuse it or ask for proof that you aren't a robot.
+- It uses about 100 MB of memory with a simple page and more with large sites, up to a limit of 2 GB. When nobody has it open it uses almost nothing.
+- Don't want it? Remove the `browser` part from `docker-compose.yml`, and the tab disappears. It isn't in `portainer-stack.yaml`.
+
 ## Updates
+
 
 - **yt-dlp, Deno and FFmpeg:** press Update on the admin page. A download is checked against its published checksum and tried out first, and
   the old version stays if anything is wrong. If YouTube links stop working, update yt-dlp first.
+- **The shared browser** (Chromium) gets security fixes often, so update it regularly: pull `chromedp/headless-shell:stable` and redeploy, in the same
+  way as for Node.js below.
 - **Node.js and Debian** are part of the container. The admin page says when a newer Node.js is out. To get it:
   - In Portainer, open Images and pull `node:lts-slim`. Then open the stack and choose Pull and redeploy.
   - With Docker Compose, run `docker compose build --pull` and then `docker compose up -d`.
@@ -112,6 +134,6 @@ Open **YouTube and updates** on the admin page and download yt-dlp and Deno. Eve
 
 The code of this project is under the [MIT License](LICENSE).
 
-It includes hls.js and the Instrument Sans font, and building the image downloads Node.js, npm packages and FFmpeg. These have
+It includes hls.js and the Instrument Sans font, and building the images downloads Node.js, npm packages, FFmpeg, Chromium and fonts. These have
 their own licenses, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The FFmpeg build is under the GPL, version 3 or
 later, so read that page before sharing a built image.

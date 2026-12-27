@@ -11,7 +11,7 @@ const USER = 1000; // "node" in the official image
 const root = process.getuid() === 0;
 
 if (root) {
-  for (const dir of [config.dataDir, config.uploadDir, config.videoDir, config.tlsDir, config.logDir, config.toolsDir]) {
+  for (const dir of [config.dataDir, config.uploadDir, config.videoDir, config.tlsDir, config.logDir, config.toolsDir, config.linkDir]) {
     try {
       fs.mkdirSync(dir, { recursive: true });
       if (fs.statSync(dir).uid !== USER) fs.chownSync(dir, USER, USER);

@@ -34,6 +34,17 @@ H.264, H.265, AAC and other formats may also be covered by patents in some count
 The base image is `node:lts-slim`. Node.js is under the MIT License, with other licenses for the parts it includes:
 see `/usr/local/LICENSE` in the image. Debian packages have theirs in `/usr/share/doc/*/copyright`.
 
+### Chromium, for the shared web browser
+
+The second image, `video-streaming-room-browser`, is based on `chromedp/headless-shell:stable`
+([build files](https://github.com/chromedp/docker-headless-shell), MIT License). It contains Chromium's headless shell, which is under
+the BSD 3-Clause License, with parts under other open source licenses such as the LGPL, MIT, Apache-2.0 and MPL. Chromium lists them all
+on its page `chrome://credits`, and the source code is at <https://source.chromium.org>. The room starts it as a separate program and only exchanges messages with it. If you share
+a built image, pass on those licenses with it. The image also contains Node.js and Debian packages, as described above.
+
+These fonts are added, all under the SIL Open Font License 1.1: Arimo, Cousine, Tinos and Noto Color Emoji, from the npm packages
+`@expo-google-fonts/*` (the packages themselves are MIT). Their texts are in the image at `/usr/share/doc/room-fonts`.
+
 ### npm packages
 
 Each package keeps its license in its own folder under `/app/node_modules` in the image. node-forge offers a choice of

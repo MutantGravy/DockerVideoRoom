@@ -10,7 +10,7 @@ const empty = {
   // Without a hash the person has no password and needs their invite code.
   users: {},
   sessions: {}, // sha256(token) -> { user, scope, expires, credential }
-  settings: { roomName: 'Watch Room', address: '', maxUploadGB: 10, maxHeight: 1080, httpPort: 8080, httpsPort: 8443, outsidePort: 443, inviteDays: 7, maxListVideos: 50 }, // outsidePort: the router's, used in links; inviteDays 0: codes never expire
+  settings: { roomName: 'Watch Room', address: '', maxUploadGB: 10, maxHeight: 1080, httpPort: 8080, httpsPort: 8443, outsidePort: 443, inviteDays: 7, maxListVideos: 50, browserSites: [] }, // outsidePort: the router's, used in links; inviteDays 0: codes never expire
   bans: {}, // address -> { at, until, why, times }, see security.js
   letsencrypt: { domain: '', auto: false, lastTry: 0 },
   uploads: {}, // unfinished uploads, see uploads.js

@@ -88,12 +88,14 @@ function render(next, { settings = false } = {}) {
     const form = $('settings-form').elements;
     for (const [name, value] of Object.entries(state.settings)) if (form[name]) form[name].value = value;
     fillInviteDays(state.settings.inviteDays);
+    $('sites-form').elements.sites.value = state.settings.browserSites.join('\n');
     form.httpPort.value = state.ports.http;
     form.httpsPort.value = state.ports.https;
   }
   showSpace(state.freeGB);
   renderBans(state.bans);
   renderTools();
+  renderBrowser(state.browser);
   loadLog();
   $('port-warning').textContent = state.ports.httpsError && `The room is not running. ${state.ports.httpsError}`;
   $('port-warning').hidden = !state.ports.httpsError;
@@ -213,8 +215,9 @@ const isPublic = (address) => address && !/^(10\.|127\.|192\.168\.|169\.254\.|17
 
 async function loadLog() {
   try {
-    const { entries, bans } = await api('GET', '/api/log');
+    const { entries, bans, browser } = await api('GET', '/api/log');
     renderBans(bans);
+    renderBrowser(browser);
     const banned = new Set(bans.map((b) => b.address));
     const all = $('log-all').checked;
     const shown = entries.filter((e) => all || e.level === 'alert');
@@ -256,6 +259,33 @@ function renderBans(bans) {
     return li;
   }));
 }
+
+// ---------- shared web browser ----------
+
+function renderBrowser({ available, open, controller }) {
+  $('browser-state').textContent = !available
+    ? 'Not available, because its container isn’t running. It comes with docker-compose.yml.'
+    : open ? `It is open, and ${controller} has control.` : 'It is closed.';
+  $('browser-start').hidden = open;
+  $('browser-start').disabled = !available;
+  $('browser-close').hidden = !open;
+}
+for (const action of ['start', 'close']) {
+  $(`browser-${action}`).addEventListener('click', async () => {
+    $('browser-error').textContent = '';
+    try {
+      render(await api('POST', `/api/browser/${action}`));
+    } catch (err) {
+      $('browser-error').textContent = err.message;
+    }
+  });
+}
+onSubmit('sites-form', async (form) => {
+  const next = await api('POST', '/api/browser/sites', { sites: form.sites.value });
+  render(next);
+  form.sites.value = next.settings.browserSites.join('\n');
+  return next.settings.browserSites.length ? 'Saved. Other sites are blocked.' : 'Saved. Every public website is allowed.';
+});
 
 // ---------- invites ----------
 

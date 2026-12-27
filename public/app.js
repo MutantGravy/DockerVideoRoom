@@ -65,6 +65,9 @@ async function api(method, url, body) {
 function showLogin() {
   me = null;
   disconnect();
+  browser = { available: false, open: false, view: 'video' };
+  show('video');
+  renderBrowser();
   loadVideo(null);
   notice('');
   $('settings').close();
@@ -178,7 +181,9 @@ function connect() {
   clearTimeout(retryTimer);
   const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws = socket;
+  socket.binaryType = 'arraybuffer';
   socket.onmessage = (e) => {
+    if (typeof e.data !== 'string') return showPicture(e.data);
     const msg = JSON.parse(e.data);
     handlers[msg.type]?.(msg);
   };
@@ -235,6 +240,7 @@ const handlers = {
     playback = msg.playback;
     renderPlaylist();
     applyPlayback();
+    watchBrowser(true);
   },
   pong(msg) {
     const trip = performance.now() - msg.sent;
@@ -247,6 +253,8 @@ const handlers = {
     const n = msg.people.length;
     $('people').textContent = n === 1 ? 'Only you are here' : `${n} here: ${msg.people.join(', ')}`;
     $('people').title = msg.people.join(', ');
+    people = msg.people;
+    renderBrowser();
   },
   playlist(msg) {
     videos = msg.videos;
@@ -276,6 +284,19 @@ const handlers = {
   },
   error(msg) {
     notice(msg.text);
+  },
+  browser(msg) {
+    const moved = msg.view !== browser.view;
+    browser = msg;
+    // The admin moves everyone; until the next time each person can look elsewhere.
+    if (moved || !msg.available) show(msg.view);
+    renderBrowser();
+  },
+  pointer(msg) {
+    showPointer(msg);
+  },
+  choices(msg) {
+    showChoices(msg);
   },
   lists(msg) {
     renderLists(msg.lists);
@@ -745,7 +766,7 @@ navigator.mediaSession?.setActionHandler('play', () => control('play'));
 navigator.mediaSession?.setActionHandler('pause', () => control('pause'));
 document.addEventListener('keydown', (e) => {
   if ($('room').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.target.closest('input, textarea, button, select')) return;
+  if (e.target.closest('input, textarea, button, select') || !$('browse').hidden) return;
   if (e.key === ' ' || e.key === 'k') {
     e.preventDefault();
     togglePlay();
@@ -1029,6 +1050,322 @@ addEventListener('drop', (e) => {
 addEventListener('beforeunload', (e) => {
   if (uploads.some((u) => u.active)) e.preventDefault();
 });
+
+// ---------- shared web browser ----------
+// The server sends pictures of the page. The person in control sends back what
+// they do with the mouse and keyboard.
+
+let people = [];
+let browser = { available: false, open: false, view: 'video' };
+let shown = 'video';
+const inControl = () => Boolean(browser.open && browser.ready && browser.mine);
+const steer = (action, extra) => inControl() && send({ type: 'browserDo', do: action, ...extra });
+
+let watching = false;
+function watchBrowser(again) {
+  const on = shown === 'browser' && browser.open;
+  if (on === watching && !again) return;
+  watching = on;
+  send({ type: 'browserWatch', on });
+}
+
+function show(name) {
+  shown = browser.available ? name : 'video';
+  $('watch').hidden = shown !== 'video';
+  $('browse').hidden = shown !== 'browser';
+  $('view-video').setAttribute('aria-pressed', shown === 'video');
+  $('view-browser').setAttribute('aria-pressed', shown === 'browser');
+  watchBrowser();
+}
+for (const name of ['video', 'browser']) {
+  $(`view-${name}`).addEventListener('click', () => {
+    show(name);
+    if (me?.admin) send({ type: 'view', view: name });
+  });
+}
+
+function renderBrowser() {
+  $('views').hidden = !browser.available;
+  $('browser-off').hidden = Boolean(browser.open && browser.ready);
+  $('browser-on').hidden = !browser.open || !browser.ready;
+  $('browser-off-text').textContent = browser.open ? 'Opening the browser…'
+    : me?.admin ? 'To open the shared browser, press Start on the admin page, on your home network. Everyone in the room then sees the page you open, including anything private on it.'
+      : 'The admin hasn’t opened the shared browser yet.';
+  watchBrowser();
+  if (!browser.open) {
+    $('picture').getContext('2d').clearRect(0, 0, 1280, 800);
+    $('pointer').hidden = true;
+    $('typing').value = '';
+    $('browser-address').value = '';
+  }
+  if (!browser.open || !browser.ready) return;
+
+  const mine = inControl();
+  $('screen').classList.toggle('mine', mine);
+  if (mine) $('pointer').hidden = true;
+  else $('choices').hidden = true;
+  for (const id of ['browser-back', 'browser-forward', 'browser-reload', 'browser-go', 'browser-new']) $(id).hidden = !mine;
+  $('browser-address').readOnly = !mine;
+  if (document.activeElement !== $('browser-address') || !mine) $('browser-address').value = browser.url;
+  $('browser-bar').classList.toggle('loading', browser.loading);
+  $('browser-tabs').replaceChildren(...browser.tabs.map((t) => {
+    const li = el('li', t.active ? 'active' : '');
+    const pick = el('button', 'quiet name', t.title);
+    pick.title = t.title;
+    pick.disabled = !mine;
+    if (t.active) pick.setAttribute('aria-current', 'true');
+    pick.addEventListener('click', () => steer('tab', { id: t.id }));
+    li.append(pick);
+    if (mine && browser.tabs.length > 1) {
+      const x = el('button', 'quiet close', '×');
+      x.setAttribute('aria-label', `Close ${t.title}`);
+      x.addEventListener('click', () => steer('closeTab', { id: t.id }));
+      li.append(x);
+    }
+    return li;
+  }));
+
+  $('browser-who').textContent = mine ? 'You are in control' : `${browser.controller} is in control`;
+  $('browser-keyboard').hidden = !mine || !matchMedia('(pointer: coarse)').matches;
+  $('browser-close').hidden = !browser.owner;
+  $('browser-return').hidden = !mine || browser.owner;
+  $('browser-give').hidden = !browser.owner || (people.length < 2 && mine);
+  if (document.activeElement !== $('browser-people')) {
+    $('browser-people').replaceChildren(...people.map((name) => {
+      const option = el('option', '', name === me?.name ? `${name} (you)` : name);
+      option.value = name;
+      option.selected = name === browser.controller;
+      return option;
+    }));
+  }
+
+  const { dialog } = browser;
+  const opening = dialog && $('browser-dialog').hidden;
+  $('browser-dialog').hidden = !dialog;
+  if (dialog) {
+    $('dialog-text').textContent = dialog.text;
+    $('dialog-value').hidden = dialog.kind !== 'prompt';
+    $('dialog-cancel').hidden = dialog.kind === 'alert';
+    for (const b of $('browser-dialog').querySelectorAll('button')) b.disabled = !mine;
+    if (opening) {
+      $('dialog-value').value = dialog.value;
+      if (mine) $('browser-dialog').querySelector(dialog.kind === 'prompt' ? 'input' : 'button').focus();
+    }
+  }
+}
+
+let drawing = false;
+let nextPicture = null;
+async function showPicture(data) {
+  nextPicture = data;
+  if (drawing) return;
+  drawing = true;
+  while (nextPicture) {
+    const now = nextPicture;
+    nextPicture = null;
+    try {
+      const image = await createImageBitmap(new Blob([now], { type: 'image/jpeg' }));
+      if (browser.open) $('picture').getContext('2d').drawImage(image, 0, 0, 1280, 800);
+      image.close();
+    } catch {}
+  }
+  drawing = false;
+}
+
+let pointerTimer;
+function showPointer({ x, y, down }) {
+  const pointer = $('pointer');
+  pointer.hidden = false;
+  pointer.style.left = `${x * 100}%`;
+  pointer.style.top = `${y * 100}%`;
+  if (down) {
+    pointer.classList.remove('click');
+    void pointer.offsetWidth; // starts the ring again for every click
+    pointer.classList.add('click');
+  }
+  clearTimeout(pointerTimer);
+  pointerTimer = setTimeout(() => (pointer.hidden = true), 8000);
+}
+
+function showChoices({ x, y, options }) {
+  const list = $('choices');
+  list.replaceChildren(...options.map((o, index) => {
+    const li = el('li');
+    const button = el('button', 'quiet', o.text || ' ');
+    button.disabled = o.off;
+    if (o.on) button.setAttribute('aria-current', 'true');
+    button.addEventListener('click', () => {
+      list.hidden = true;
+      steer('choose', { index });
+      focusTyping();
+    });
+    li.append(button);
+    return li;
+  }));
+  list.hidden = false;
+  list.style.left = `${Math.min(x, 0.7) * 100}%`;
+  list.style.top = y > 0.6 ? 'auto' : `${y * 100}%`;
+  list.style.bottom = y > 0.6 ? `${(1 - y) * 100}%` : 'auto';
+  (list.querySelector('[aria-current]') ?? list.querySelector('button'))?.focus();
+}
+$('choices').addEventListener('keydown', (e) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (e.key === 'Escape') {
+    $('choices').hidden = true;
+    focusTyping();
+  } else if (step) {
+    const all = [...$('choices').querySelectorAll('button:enabled')];
+    all[all.indexOf(document.activeElement) + step]?.focus();
+  } else return;
+  e.preventDefault();
+});
+
+$('browser-close').addEventListener('click', () => {
+  const button = $('browser-close');
+  if (button.classList.contains('sure')) return void send({ type: 'browserClose' });
+  button.classList.add('sure');
+  button.textContent = 'Close and sign out everywhere?';
+  setTimeout(() => {
+    button.classList.remove('sure');
+    button.textContent = 'Close browser';
+  }, 4000);
+});
+$('browser-people').addEventListener('change', () => {
+  send({ type: 'browserControl', name: $('browser-people').value });
+  $('browser-people').blur();
+});
+$('browser-return').addEventListener('click', () => send({ type: 'browserControl' }));
+$('browser-bar').addEventListener('submit', (e) => {
+  e.preventDefault();
+  steer('go', { url: $('browser-address').value });
+  focusTyping();
+});
+$('browser-address').addEventListener('focus', () => inControl() && $('browser-address').select());
+$('browser-back').addEventListener('click', () => steer('history', { step: -1 }));
+$('browser-forward').addEventListener('click', () => steer('history', { step: 1 }));
+$('browser-reload').addEventListener('click', () => steer('history', { step: 0 }));
+$('browser-new').addEventListener('click', () => {
+  steer('newTab');
+  $('browser-address').focus();
+});
+$('browser-dialog').addEventListener('submit', (e) => {
+  e.preventDefault();
+  steer('dialog', { accept: true, value: $('dialog-value').value });
+});
+$('dialog-cancel').addEventListener('click', () => steer('dialog', { accept: false }));
+$('browser-keyboard').addEventListener('click', () => $('typing').focus());
+const focusTyping = () => inControl() && !matchMedia('(pointer: coarse)').matches && $('typing').focus({ preventScroll: true });
+
+// The mouse. A finger scrolls when it moves and clicks when it doesn't.
+const picture = $('picture');
+const modifiersOf = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey || e.metaKey ? 2 : 0) | (e.shiftKey ? 8 : 0);
+const placeOf = (e) => {
+  const box = picture.getBoundingClientRect();
+  return { x: ((e.clientX - box.left) / box.width) * 1280, y: ((e.clientY - box.top) / box.height) * 800, modifiers: modifiersOf(e) };
+};
+const buttonOf = (e) => ['left', 'middle', 'right'][e.button] ?? 'left';
+let held = null;
+let touch = null;
+let lastMove = 0;
+let laterMove;
+let clicks = { at: 0, x: 0, y: 0, count: 0 };
+
+function countClick(place) {
+  const near = Math.abs(place.x - clicks.x) < 6 && Math.abs(place.y - clicks.y) < 6;
+  clicks = { at: Date.now(), x: place.x, y: place.y, count: near && Date.now() - clicks.at < 450 ? clicks.count + 1 : 1 };
+  return clicks.count;
+}
+picture.addEventListener('pointerdown', (e) => {
+  if (!inControl()) return;
+  e.preventDefault();
+  $('choices').hidden = true;
+  if (e.pointerType === 'touch') {
+    touch = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    picture.setPointerCapture(e.pointerId);
+    return;
+  }
+  focusTyping();
+  picture.setPointerCapture(e.pointerId);
+  held = buttonOf(e);
+  const place = placeOf(e);
+  steer('mouse', { kind: 'down', ...place, button: held, count: countClick(place) });
+});
+picture.addEventListener('pointermove', (e) => {
+  if (!inControl()) return;
+  if (e.pointerType === 'touch') {
+    if (touch?.id !== e.pointerId) return;
+    const dx = touch.x - e.clientX;
+    const dy = touch.y - e.clientY;
+    if (!touch.moved && Math.hypot(dx, dy) < 8) return;
+    const scale = 1280 / picture.getBoundingClientRect().width;
+    Object.assign(touch, { x: e.clientX, y: e.clientY, moved: true });
+    steer('mouse', { kind: 'wheel', ...placeOf(e), dx: dx * scale, dy: dy * scale });
+    return;
+  }
+  const move = () => {
+    lastMove = performance.now();
+    steer('mouse', { kind: 'move', ...placeOf(e), held: Boolean(held), button: held });
+  };
+  clearTimeout(laterMove);
+  const wait = 33 - (performance.now() - lastMove);
+  if (wait <= 0) move();
+  else laterMove = setTimeout(move, wait);
+});
+picture.addEventListener('pointerup', (e) => {
+  clearTimeout(laterMove);
+  const place = placeOf(e);
+  if (e.pointerType === 'touch') {
+    if (touch?.id === e.pointerId && !touch.moved) {
+      const count = countClick(place);
+      for (const kind of ['move', 'down', 'up']) steer('mouse', { kind, ...place, count });
+    }
+    touch = null;
+  } else if (held) {
+    steer('mouse', { kind: 'up', ...place, button: held, count: clicks.count });
+    held = null;
+  }
+});
+picture.addEventListener('pointercancel', () => {
+  touch = null;
+  held = null;
+});
+picture.addEventListener('contextmenu', (e) => inControl() && e.preventDefault());
+picture.addEventListener('wheel', (e) => {
+  if (!inControl()) return;
+  e.preventDefault();
+  const unit = [1, 40, 800][e.deltaMode];
+  steer('mouse', { kind: 'wheel', ...placeOf(e), dx: e.deltaX * unit, dy: e.deltaY * unit });
+}, { passive: false });
+
+// The keyboard. Keys go over one by one. Whatever a phone's keyboard, an input
+// method or a paste puts into the hidden box goes over as text.
+const typing = $('typing');
+const EMPTY = ' '; // so that deleting on a phone can be noticed
+const clearTyping = () => {
+  typing.value = EMPTY;
+  typing.setSelectionRange(1, 1);
+};
+const OWN_KEYS = /^(F5|F11|F12)$/;
+function key(e, kind) {
+  const command = (e.ctrlKey || e.metaKey) && !e.getModifierState('AltGraph');
+  if (e.isComposing || ['Dead', 'Process', 'Unidentified'].includes(e.key) || OWN_KEYS.test(e.key)) return;
+  if (command && /^[rtnwlpv+=0-]$/i.test(e.key)) return; // these stay with the person's own browser
+  e.preventDefault();
+  const typed = command ? '' : e.key === 'Enter' ? '\r' : e.key.length === 1 ? e.key : '';
+  steer('key', { kind, key: e.key, code: e.code, keyCode: e.keyCode, text: typed, repeat: e.repeat, modifiers: typed && e.key.length === 1 ? (e.shiftKey ? 8 : 0) : modifiersOf(e) });
+}
+typing.addEventListener('focus', clearTyping);
+typing.addEventListener('keydown', (e) => key(e, 'down'));
+typing.addEventListener('keyup', (e) => key(e, 'up'));
+function sendTyped(e) {
+  if (e.isComposing) return;
+  if (e.inputType?.startsWith('delete')) {
+    for (const kind of ['down', 'up']) steer('key', { kind, key: 'Backspace', code: 'Backspace', keyCode: 8, text: '', modifiers: 0 });
+  } else if (typing.value.length > 1) steer('type', { text: typing.value.slice(1) });
+  clearTyping();
+}
+typing.addEventListener('input', sendTyped);
+typing.addEventListener('compositionend', () => sendTyped({}));
 
 // ---------- chat ----------
 

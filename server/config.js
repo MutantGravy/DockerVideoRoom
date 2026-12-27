@@ -15,6 +15,7 @@ export const config = {
   cookiesFile: path.join(dataDir, 'youtube-cookies.txt'),
   dbFile: path.join(dataDir, 'room.json'),
   resetFile: path.join(dataDir, 'reset-admin'),
+  linkDir: process.env.LINK_DIR || '/link', // shared with the browser's container
   portFile: path.join(os.tmpdir(), 'watch-room-admin-port'),
   chunkBytes: 16 * 1024 * 1024,
   chatLimit: 500,

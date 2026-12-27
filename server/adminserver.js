@@ -3,6 +3,7 @@
 import http from 'node:http';
 import { isIP } from 'node:net';
 import * as auth from './auth.js';
+import { adminBrowser, browserStatus } from './browser.js';
 import { handler, HttpError, json, readJson, sendPage, startTimeouts } from './http.js';
 import { letsEncryptStatus, requestCertificate, stopRenewing } from './letsencrypt.js';
 import { dropStaleSessions } from './room.js';
@@ -56,6 +57,7 @@ const status = () => ({
   bans: listBans(),
   tools: toolStatus(),
   youtube: { cookies: cookieStatus(), problem: youtubeProblem() },
+  browser: browserStatus(),
 });
 
 const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
@@ -149,6 +151,20 @@ async function saveSettings(body) {
   save();
 }
 
+// One site per line. Whatever else is in a pasted address is dropped.
+function readSites(value) {
+  const lines = String(value ?? '').split(/[\s,]+/).filter(Boolean);
+  if (lines.length > 200) throw new HttpError(400, 'List up to 200 sites.');
+  return [...new Set(lines.map((line) => {
+    let host = '';
+    try {
+      host = new URL(/^https?:\/\//i.test(line) ? line : `https://${line}`).hostname.replace(/^(\*\.|www\.)/, '').replace(/\.$/, '');
+    } catch {}
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) || isIP(host)) throw new HttpError(400, `“${line.slice(0, 60)}” isn’t a site name like example.com.`);
+    return host;
+  }))];
+}
+
 async function route(req, res) {
   const { pathname } = new URL(req.url, 'http://admin');
   const { method } = req;
@@ -193,7 +209,7 @@ async function route(req, res) {
       break;
     }
     case 'GET /api/log':
-      return json(res, 200, { entries: logEntries(), bans: listBans() });
+      return json(res, 200, { entries: logEntries(), bans: listBans(), browser: browserStatus() });
     case 'GET /api/log/download':
       res.writeHead(200, {
         'Content-Type': 'text/plain; charset=utf-8',
@@ -235,6 +251,16 @@ async function route(req, res) {
     case 'POST /api/cookies/remove':
       removeCookies();
       logEvent('info', clientAddress(req), 'The admin deleted the YouTube cookies');
+      break;
+    case 'POST /api/browser/start':
+      adminBrowser.start(user.name, clientAddress(req));
+      break;
+    case 'POST /api/browser/close':
+      adminBrowser.close(user.name);
+      break;
+    case 'POST /api/browser/sites':
+      db.settings.browserSites = readSites((await readJson(req)).sites);
+      save();
       break;
     case 'POST /api/password': {
       const { current, password } = await readJson(req);

@@ -21,6 +21,10 @@
   <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 4h6v2.2H6.2V10H4zM14 4h6v6h-2.2V6.2H14zM4 14h2.2v3.8H10V20H4zM17.8 14H20v6h-6v-2.2h3.8z"/></symbol>
   <symbol id="i-tracks" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM5.2 7.2v9.6h13.6V7.2zM7 11h5v2H7zM13.5 11H17v2h-3.5zM7 14h3v1.8H7zM11.5 14H17v1.8h-5.5z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 5.5h16v2.2H4zM4 10.9h10v2.2H4zM4 16.3h10v2.2H4zM16.5 11v7.5L22 14.75z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5 16 6.6 10.6 12l5.4 5.4-1.5 1.6-7-7z"/></symbol>
+  <symbol id="i-forward" viewBox="0 0 24 24"><path d="M9.5 5 8 6.6l5.4 5.4L8 17.4 9.5 19l7-7z"/></symbol>
+  <symbol id="i-reload" viewBox="0 0 24 24"><path d="M12 5a7 7 0 0 1 5.6 2.8L20 5.5V12h-6.5l2.6-2.7A5 5 0 1 0 17 13h2.1A7 7 0 1 1 12 5z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></symbol>
 </svg>
 
 <main id="login" class="login" hidden>
@@ -86,12 +90,16 @@
 <div id="room" class="room" hidden>
   <header>
     <h1>{{ROOM_NAME}}</h1>
+    <nav id="views" class="views" aria-label="What to show" hidden>
+      <button id="view-video" aria-pressed="true">Video</button>
+      <button id="view-browser" aria-pressed="false">Web Browser</button>
+    </nav>
     <p id="people"></p>
     <button id="settings-open" class="quiet" aria-label="User Settings"><span class="word">User</span> Settings</button>
     <button id="logout" class="quiet">Sign out</button>
   </header>
 
-  <section class="watch" aria-label="Video">
+  <section id="watch" class="watch" aria-label="Video">
     <div id="stage" class="stage">
       <video id="video" playsinline preload="auto"></video>
       <img id="picture-subtitle" class="picture-subtitle" alt="" hidden>
@@ -146,6 +154,45 @@
       </div>
       <ul id="lists"></ul>
       <ul id="uploads"></ul>
+    </div>
+  </section>
+
+  <section id="browse" class="watch browse" aria-label="Web browser" hidden>
+    <div id="browser-off" class="browser-off">
+      <p id="browser-off-text"></p>
+    </div>
+    <div id="browser-on" class="browser-on" hidden>
+      <div class="browser-top">
+        <ul id="browser-tabs"></ul>
+        <button id="browser-new" class="icon" aria-label="New tab" title="New tab"><svg><use href="#i-plus"/></svg></button>
+      </div>
+      <form id="browser-bar" class="browser-bar">
+        <button type="button" id="browser-back" class="icon" aria-label="Back" title="Back"><svg><use href="#i-back"/></svg></button>
+        <button type="button" id="browser-forward" class="icon" aria-label="Forward" title="Forward"><svg><use href="#i-forward"/></svg></button>
+        <button type="button" id="browser-reload" class="icon" aria-label="Reload" title="Reload"><svg><use href="#i-reload"/></svg></button>
+        <input id="browser-address" maxlength="4000" placeholder="Search or type a web address" aria-label="Web address" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">
+        <button id="browser-go">Go</button>
+      </form>
+      <div class="screen-room">
+        <div id="screen" class="screen">
+          <canvas id="picture" width="1280" height="800" aria-label="The shared browser"></canvas>
+          <textarea id="typing" class="typing" aria-label="Type into the shared browser" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" tabindex="-1"></textarea>
+          <div id="pointer" class="pointer" hidden><svg viewBox="0 0 24 24"><path d="M4 2v17l4.6-4.2 3 6.7 3-1.3-3-6.6 6.4-.4z"/></svg></div>
+          <ul id="choices" class="choices" hidden></ul>
+          <form id="browser-dialog" class="browser-dialog" hidden>
+            <p id="dialog-text"></p>
+            <input id="dialog-value" aria-label="Answer" hidden>
+            <div><button class="primary">OK</button> <button type="button" id="dialog-cancel">Cancel</button></div>
+          </form>
+        </div>
+      </div>
+      <div class="browser-foot">
+        <span id="browser-who"></span>
+        <button id="browser-keyboard" class="quiet" hidden>Keyboard</button>
+        <label id="browser-give" hidden>Give control to <select id="browser-people"></select></label>
+        <button id="browser-return" class="quiet" hidden>Hand back control</button>
+        <button id="browser-close" class="quiet" hidden>Close browser</button>
+      </div>
     </div>
   </section>
 

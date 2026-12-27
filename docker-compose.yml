@@ -15,6 +15,27 @@ services:
     network_mode: host
     volumes:
       - room-data:/data
+      - browser-link:/link
+
+  # The shared web browser. It has no network at all: the room fetches pages for
+  # it, and only from the internet. Leave this part out if you don't want it.
+  browser:
+    build:
+      context: .
+      target: browser
+    image: video-streaming-room-browser:latest
+    pull_policy: build
+    init: true
+    restart: unless-stopped
+    network_mode: none
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    mem_limit: 2g
+    pids_limit: 500
+    volumes:
+      - browser-link:/link
 
 volumes:
   room-data:
+  browser-link:

@@ -1,0 +1,12 @@
+{
+  "name": "video-streaming-room-browser",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "@expo-google-fonts/arimo": "0.4.3",
+    "@expo-google-fonts/cousine": "0.4.3",
+    "@expo-google-fonts/noto-color-emoji": "0.4.8",
+    "@expo-google-fonts/tinos": "0.4.2"
+  }
+}

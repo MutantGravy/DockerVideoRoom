@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
+import { browserActions, browserJoined, browserLeft, moveOwner, startBrowser, stopBrowser } from './browser.js';
 import { config } from './config.js';
 import { convert, lighterPlan, makeLighter } from './convert.js';
 import { currentUser, sessionValid } from './auth.js';
@@ -12,6 +13,7 @@ import { db, save } from './store.js';
 import { spareSpace } from './space.js';
 import { onToolsChange } from './tools.js';
 import { downloadVideo, readLink, readPlaylist, youtubeReady } from './youtube.js';
+import { rememberOwnName } from './webproxy.js';
 
 const clients = new Set(); // { ws, user: { name, admin, sessionId }, alive, recent }
 const EMPTY_ROOM_GRACE_MS = 10_000;
@@ -527,6 +529,7 @@ const actions = {
     const underWay = db.videos.find((v) => v.listId === list.id && (v.status === 'queued' || v.status === 'downloading'));
     if (underWay) removeVideo(underWay);
   },
+  ...browserActions,
   ping(client, msg) {
     send(client, { type: 'pong', sent: msg.sent, serverTime: Date.now() });
   },
@@ -548,11 +551,12 @@ export function handleUpgrade(req, socket, head) {
     return refuse('403 Forbidden');
   }
   if (!user) return refuse('401 Unauthorized');
-  wss.handleUpgrade(req, socket, head, (ws) => join(ws, user));
+  rememberOwnName(req.headers.host);
+  wss.handleUpgrade(req, socket, head, (ws) => join(ws, user, clientAddress(req)));
 }
 
-function join(ws, user) {
-  const client = { ws, user, alive: true, recent: [] };
+function join(ws, user, address) {
+  const client = { ws, user, address, alive: true, recent: [] };
   clients.add(client);
   clearTimeout(emptyTimer);
   clearTimeout(chatTimer);
@@ -565,6 +569,7 @@ function join(ws, user) {
     videos: db.videos, chat, people: people(), playback: playbackMessage(), youtube: youtubeReady(), lists: listInfo(),
   });
   sendPeople();
+  browserJoined(client);
 
   ws.on('pong', () => (client.alive = true));
   ws.on('error', () => {});
@@ -580,6 +585,7 @@ function join(ws, user) {
   ws.on('close', () => {
     clients.delete(client);
     sendPeople();
+    browserLeft();
     roomMaybeEmpty();
     forgetChatWhenEmpty();
   });
@@ -588,6 +594,7 @@ function join(ws, user) {
 // Keeps a device connected when it gets a new session.
 export function moveSession(from, to) {
   for (const c of clients) if (c.user.sessionId === from) c.user.sessionId = to;
+  moveOwner(from, to);
 }
 
 // Drops people whose connection died or whose account was changed or removed.
@@ -620,6 +627,7 @@ export function startRoom() {
       if (!exists) v.error = 'The upload was lost. Please add it again';
     }
   }
+  startBrowser({ clients, send, note, pause: () => pb.playing && setPlayback({ playing: false }) });
   dropOldFiles();
   save();
   convertNext();
@@ -637,5 +645,6 @@ export function stopRoom() {
   fetching?.abort.abort();
   for (const abort of reading.values()) abort.abort();
   lightening?.abort.abort();
+  stopBrowser();
   for (const c of clients) c.ws.close(1001, 'restarting');
 }

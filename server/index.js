@@ -11,6 +11,7 @@ import { saveNow } from './store.js';
 import { startTls } from './tls.js';
 import { startTools } from './tools.js';
 import { startUploads } from './uploads.js';
+import { startWebProxy } from './webproxy.js';
 
 if (fs.existsSync(config.resetFile)) {
   forgetAdmin();
@@ -25,6 +26,7 @@ startTls();
 startUploads();
 await startTools();
 startRoom();
+startWebProxy();
 await startPorts(acceptAdmin, createRoomServer());
 startRenewing();
 logEvent('info', '', 'The server started');

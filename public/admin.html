@@ -140,6 +140,22 @@
     </form>
   </section>
 
+  <section id="browser-section">
+    <h2>Shared web browser</h2>
+    <p id="browser-state"></p>
+    <button id="browser-start" class="primary">Start the browser</button>
+    <button id="browser-close" hidden>Close the browser</button>
+    <p id="browser-error" class="error" role="alert"></p>
+    <p>It can only be started here, so nobody outside your home can open it, even with your room password. Websites see your home’s internet address, so only give control to people you trust. It closes a minute after you leave the room, or after half an hour without use.</p>
+    <form id="sites-form">
+      <label>Allowed sites, one per line <textarea name="sites" rows="4" placeholder="Empty: every public website" autocapitalize="none" spellcheck="false"></textarea></label>
+      <p>With a list, pages on all other sites are blocked. A site’s subdomains are included. If signing in leads to a site that isn’t listed, the room shows its name so that you can add it.</p>
+      <button class="primary">Save sites</button>
+      <p class="error" role="alert"></p>
+      <p class="good" role="status"></p>
+    </form>
+  </section>
+
   <section>
     <h2>YouTube and updates</h2>
     <p id="youtube-state"></p>
@@ -175,7 +191,7 @@
     </div>
     <p id="log-empty">Nothing suspicious so far.</p>
     <ol id="log" tabindex="0"></ol>
-    <p>Times are shown in your time zone. Repeats within ten minutes are counted on one line.</p>
+    <p>For the shared browser, the log keeps site names and who had control, not whole addresses or what was typed. Times are shown in your time zone. Repeats within ten minutes are counted on one line.</p>
   </section>
 
   <section>
