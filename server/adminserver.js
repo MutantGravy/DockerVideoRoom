@@ -7,7 +7,7 @@ import { handler, HttpError, json, readJson, sendPage, startTimeouts } from './h
 import { letsEncryptStatus, requestCertificate, stopRenewing } from './letsencrypt.js';
 import { dropStaleSessions } from './room.js';
 import {
-  changePorts, confirmAdminPort, portStatus, readPorts,
+  changePorts, confirmAdminPort, portStatus, readPort, readPorts,
 } from './ports.js';
 import {
   banByHand, clientAddress, isHome, liftBan, listBans, logAsText, logEntries, logEvent,
@@ -56,13 +56,19 @@ const status = () => ({
 
 const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
-function readAddress(value) {
+// A port typed as part of the address counts as the outside port.
+function readAddress(value, portValue) {
+  const outsidePort = readPort(portValue ?? db.settings.outsidePort);
   const typed = text(value, 300);
-  if (!typed) return '';
+  if (!typed) return { address: '', outsidePort };
   try {
     const url = new URL(/^[a-z]+:\/\//i.test(typed) ? typed : `https://${typed}`);
-    if (url.protocol === 'https:' && url.hostname) return url.origin;
-  } catch {}
+    if (url.protocol === 'https:' && url.hostname) {
+      return { address: `https://${url.hostname}`, outsidePort: url.port ? readPort(url.port) : outsidePort };
+    }
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+  }
   throw new HttpError(400, 'Enter the room’s web address like https://watch.example.com');
 }
 
@@ -129,9 +135,9 @@ async function saveSettings(body) {
   const maxHeight = Number(body.maxHeight);
   if (!roomName) throw new HttpError(400, 'Give the room a name.');
   if (![720, 1080, 1440, 2160].includes(maxHeight)) throw new HttpError(400, 'Choose a video size from the list.');
-  const address = readAddress(body.address);
+  const address = readAddress(body.address, body.outsidePort);
   await changePorts(readPorts(body));
-  Object.assign(db.settings, { roomName, address, maxUploadGB, maxHeight });
+  Object.assign(db.settings, { roomName, ...address, maxUploadGB, maxHeight });
   save();
 }
 

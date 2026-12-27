@@ -61,9 +61,11 @@ const same = (a, b) => {
 // ---------- showing the current state ----------
 
 const roomAddress = () => {
-  if (state.settings.address) return state.settings.address;
+  const { address, outsidePort } = state.settings;
+  const port = outsidePort === 443 ? '' : `:${outsidePort}`;
+  if (address) return address + port;
   const name = !state.certificate.temporary && state.certificate.names.find((n) => !n.includes('*') && /[a-z]/i.test(n));
-  return name ? `https://${name}` : '';
+  return name ? `https://${name}${port}` : '';
 };
 
 // The admin page moved to another port: follow it there. Signing in carries over.
@@ -96,7 +98,9 @@ function render(next, { settings = false } = {}) {
   $('port-warning').hidden = !state.ports.httpsError;
   document.querySelector('.forward').textContent = `port ${state.ports.https} on this server (${location.hostname})`;
   renderLetsEncrypt(settings);
-  $('settings-form').elements.address.placeholder = roomAddress() || 'https://watch.example.com';
+  $('le-port').textContent = `Your outside port is ${state.settings.outsidePort}, but Let’s Encrypt only checks port 443. Forward port 443 to the room as well, or upload your own certificate.`;
+  $('le-port').hidden = state.settings.outsidePort === 443;
+  $('settings-form').elements.address.placeholder = roomAddress().replace(/:\d+$/, '') || 'https://watch.example.com';
   $('password-form').elements.username.value = state.users.find((u) => u.admin)?.name ?? '';
   if (next.invite) showInvite(next.invite);
   show('admin');
@@ -360,6 +364,7 @@ onSubmit('settings-form', async (form) => {
     maxHeight: form.maxHeight.value,
     httpPort: form.httpPort.value,
     httpsPort: form.httpsPort.value,
+    outsidePort: form.outsidePort.value,
   });
   render(next, { settings: true });
   return 'Saved.';

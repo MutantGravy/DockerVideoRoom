@@ -95,6 +95,7 @@
       </div>
       <label class="check"><input name="agree" type="checkbox" required> <span>I agree to the <a href="https://letsencrypt.org/repository/" target="_blank" rel="noreferrer">Let’s Encrypt terms</a></span></label>
       <p>Before you start, point the domain at your home’s public IP address, and on your router, forward TCP port 443 to <span class="forward"></span>.</p>
+      <p id="le-port" class="warn" hidden></p>
       <p id="le-working" role="status" hidden></p>
       <p class="error" role="alert"></p>
       <p class="good" role="status"></p>
@@ -130,7 +131,8 @@
       <p class="space wide"></p>
       <label>HTTP port for this admin page <input name="httpPort" type="number" min="1" max="65535" required></label>
       <label>HTTPS port for the room <input name="httpsPort" type="number" min="1" max="65535" required></label>
-      <p class="wide">If you change the HTTPS port, change your router’s forwarding of port 443 to match. This page moves along when you change the HTTP port.</p>
+      <label>Outside port on your router <input name="outsidePort" type="number" min="1" max="65535" required></label>
+      <p class="wide">The outside port is the one your guests connect to. Your router forwards it to the HTTPS port, so change that forwarding when you change either one. Invite links include the outside port unless it is 443. This page moves along when you change the HTTP port.</p>
       <button class="primary">Save settings</button>
       <p class="error" role="alert"></p>
       <p class="good" role="status"></p>

@@ -29,6 +29,7 @@ Then:
 1. Open `http://<server's IP address>:8080` and finish the setup there soon after starting it. Until then, anyone on your
    home network could do it. If port 8080 was taken, the container's log says which port is used instead.
 2. On your router, forward TCP port 443 to the server's HTTPS port (8443, unless you chose another).
+   If your guests must use a different outside port, enter it under Room settings so that invite links include it.
 3. Point your domain at your home's public IP address, then press **Get certificate** on the admin page.
 
 To update, get the new source, build the image again and redeploy the stack under the same name. Everything in the
@@ -45,7 +46,8 @@ To update, get the new source, build the image again and redeploy the stack unde
 
 ## Certificates
 
-- **Let's Encrypt:** enter the domain and press Get certificate. The check runs over port 443, so port 80 isn't needed. It renews by itself.
+- **Let's Encrypt:** enter the domain and press Get certificate. The check runs over port 443, so port 80 isn't needed. It renews by itself,
+  as long as outside port 443 leads to the room, even if your guests use another one.
 - **Your own:** upload the certificate, private key and chain file together (PEM or DER). A new one is used at once.
 - Until there is one, the room uses a temporary certificate and browsers show a warning.
 

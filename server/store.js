@@ -10,7 +10,7 @@ const empty = {
   // Without a hash the person has no password and needs their invite code.
   users: {},
   sessions: {}, // sha256(token) -> { user, scope, expires, credential }
-  settings: { roomName: 'Watch Room', address: '', maxUploadGB: 10, maxHeight: 1080, httpPort: 8080, httpsPort: 8443, inviteDays: 7 }, // inviteDays 0: codes never expire
+  settings: { roomName: 'Watch Room', address: '', maxUploadGB: 10, maxHeight: 1080, httpPort: 8080, httpsPort: 8443, outsidePort: 443, inviteDays: 7 }, // outsidePort: the router's, used in links; inviteDays 0: codes never expire
   bans: {}, // address -> { at, until, why, times }, see security.js
   letsencrypt: { domain: '', auto: false, lastTry: 0 },
   uploads: {}, // unfinished uploads, see uploads.js
@@ -26,7 +26,11 @@ function load() {
   if (!fs.existsSync(config.dbFile)) return structuredClone(empty);
   // A damaged file throws here on purpose: starting empty would overwrite it.
   const saved = JSON.parse(fs.readFileSync(config.dbFile, 'utf8'));
-  return { ...structuredClone(empty), ...saved, settings: { ...empty.settings, ...saved.settings } };
+  const settings = { ...empty.settings, ...saved.settings };
+  // The port used to be part of the web address.
+  const [, address, port] = settings.address.match(/^(https:.*):(\d+)$/) ?? [];
+  if (port) Object.assign(settings, { address, outsidePort: Number(port) });
+  return { ...structuredClone(empty), ...saved, settings };
 }
 
 export const db = load();

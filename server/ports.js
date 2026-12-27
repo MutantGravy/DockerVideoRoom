@@ -102,13 +102,16 @@ export const portStatus = () => ({
 
 // ---------- changing ----------
 
+export function readPort(value) {
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, 'Ports are whole numbers from 1 to 65535.');
+  if (BLOCKED.has(port)) throw new HttpError(400, `Browsers refuse to open port ${port}. Choose a different one.`);
+  return port;
+}
+
 export function readPorts({ httpPort, httpsPort }) {
-  const http = Number(httpPort);
-  const https = Number(httpsPort);
-  for (const port of [http, https]) {
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, 'Ports are whole numbers from 1 to 65535.');
-    if (BLOCKED.has(port)) throw new HttpError(400, `Browsers refuse to open port ${port}. Choose a different one.`);
-  }
+  const http = readPort(httpPort);
+  const https = readPort(httpsPort);
   if (http === https) throw new HttpError(400, 'The HTTP and HTTPS ports must be different.');
   return { http, https };
 }
