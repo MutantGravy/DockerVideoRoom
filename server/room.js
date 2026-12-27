@@ -373,6 +373,13 @@ function removeVideo(video) {
     if (next) playVideo(next.id);
     else setPlayback({ videoId: null, playing: false, position: 0, ended: false });
   }
+  discard(video);
+  sendPlaylist();
+  lightenNext();
+}
+
+// Takes a video off the playlist, stops any work on it and deletes its files.
+function discard(video) {
   db.videos.splice(db.videos.indexOf(video), 1);
   save();
   if (fetching?.id === video.id) fetching.abort.abort();
@@ -381,8 +388,20 @@ function removeVideo(video) {
   if (job?.id === video.id) job.abort.abort();
   else fs.rmSync(sourceFile(video.id), { force: true });
   fs.rm(videoFolder(video.id), { recursive: true, force: true, maxRetries: 3 }, (err) => err && console.error('Could not delete video:', err.message));
+}
+
+export function clearPlaylist(user) {
+  // Pages stop their own uploads when they hear this.
+  broadcast({ type: 'cleared' });
+  resumeWhenJoined = false;
+  setPlayback({ videoId: null, playing: false, position: 0, ended: false });
+  for (const abort of reading.values()) abort.abort();
+  db.lists.splice(0);
+  for (const video of [...db.videos]) discard(video);
+  save();
+  sendLists();
   sendPlaylist();
-  lightenNext();
+  note(`${user.name} cleared the playlist`);
 }
 
 // ---------- lighter versions for slow connections ----------
@@ -564,6 +583,11 @@ function join(ws, user) {
     roomMaybeEmpty();
     forgetChatWhenEmpty();
   });
+}
+
+// Keeps a device connected when it gets a new session.
+export function moveSession(from, to) {
+  for (const c of clients) if (c.user.sessionId === from) c.user.sessionId = to;
 }
 
 // Drops people whose connection died or whose account was changed or removed.

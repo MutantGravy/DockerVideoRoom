@@ -89,6 +89,7 @@ licenses and is used here under BSD-3-Clause.
 | tslib | 2.9.1 | 0BSD |
 | tsyringe | 4.10.0 | MIT |
 | ws | 8.23.4 | MIT |
+| zxcvbn | 4.4.2 | MIT |
 
 ## Downloaded by the admin, if they choose to
 

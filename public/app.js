@@ -67,6 +67,8 @@ function showLogin() {
   disconnect();
   loadVideo(null);
   notice('');
+  $('settings').close();
+  $('clear').close();
   $('room').hidden = true;
   $('login').hidden = false;
   showForm('login-form');
@@ -131,6 +133,28 @@ onSubmit('password-form', async ({ password, again }) => {
 $('have-code').addEventListener('click', showInvite);
 document.querySelectorAll('.back').forEach((b) => b.addEventListener('click', showLogin));
 
+$('settings-open').addEventListener('click', () => {
+  $('settings-form').reset();
+  $('settings-form').querySelector('.error').textContent = '';
+  $('settings-name').textContent = me?.name ?? '';
+  $('settings-form').elements.username.value = me?.name ?? '';
+  $('settings').showModal();
+});
+$('settings-close').addEventListener('click', () => $('settings').close());
+onSubmit('settings-form', async ({ current, password, again }) => {
+  if (password.value !== again.value) throw new Error('The two new passwords are different.');
+  try {
+    await api('POST', '/api/password', { current: current.value, password: password.value });
+  } catch (err) {
+    if (err.status !== 401) throw err;
+    $('settings').close();
+    return showLogin();
+  }
+  $('settings-form').reset();
+  $('settings').close();
+  notice('Your password was changed.');
+});
+
 $('logout').addEventListener('click', async () => {
   if (uploads.some((u) => u.active) && !$('logout').dataset.sure) {
     $('logout').dataset.sure = '1';
@@ -189,6 +213,9 @@ const ping = () => send({ type: 'ping', sent: performance.now() });
 setInterval(ping, 10_000);
 
 const handlers = {
+  cleared() {
+    for (const u of uploads.filter((u) => u.active)) u.cancel('Stopped, because the admin cleared the playlist');
+  },
   welcome(msg) {
     if (retry) notice('');
     retry = 0;
@@ -744,7 +771,18 @@ $('playlist-toggle').addEventListener('click', () => {
   if (open) document.querySelector('#playlist-items .current')?.scrollIntoView({ block: 'nearest' });
 });
 
+$('clear-open').addEventListener('click', () => {
+  $('clear-form').querySelector('.error').textContent = '';
+  $('clear').showModal();
+});
+$('clear-cancel').addEventListener('click', () => $('clear').close());
+onSubmit('clear-form', async () => {
+  await api('DELETE', '/api/playlist');
+  $('clear').close();
+});
+
 function renderPlaylist() {
+  $('clear-open').hidden = !me?.admin || (!videos.length && !$('lists').children.length);
   $('playlist-count').textContent = videos.length || '';
   $('playlist-empty').hidden = videos.length > 0;
   const focused = document.activeElement?.closest?.('#playlist-items button');
@@ -844,10 +882,10 @@ async function runUploads() {
       up.show(0);
       await uploadFile(up);
       if (up.cancelled && up.id) api('DELETE', `/api/uploads/${up.id}`).catch(() => {});
-      up.finish();
+      up.end();
     } catch (err) {
       if (err.status === 401) showLogin();
-      if (up.cancelled) up.finish();
+      if (up.cancelled) up.end();
       else up.fail(err.message);
     }
   }
@@ -884,8 +922,11 @@ function addUpload(file) {
       up.say(message);
       button.textContent = 'Dismiss';
     },
-    cancel() {
-      if (!up.active || !uploading || uploads.find((u) => u.active) !== up) return up.finish();
+    end: () => (up.reason ? up.fail(up.reason) : up.finish()),
+    // With a reason the row stays, to tell the person why it stopped.
+    cancel(reason) {
+      if (reason) up.reason = reason;
+      if (!up.active || !uploading || uploads.find((u) => u.active) !== up) return up.end();
       up.cancelled = true;
       up.xhr?.abort();
     },
@@ -963,6 +1004,7 @@ function renderLists(lists) {
     }
     return li;
   }));
+  renderPlaylist();
   if (focused) document.querySelector(`#lists li[data-id="${focused}"] button`)?.focus();
 }
 

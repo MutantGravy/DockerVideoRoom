@@ -45,7 +45,7 @@
     <h1>Welcome, <span id="invited-name"></span></h1>
     <p>Create a password. You’ll use it with your username from now on.</p>
     <input name="username" autocomplete="username" hidden>
-    <label>New password <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+    <label>New password, at least 12 characters <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label>
     <label>Same password again <input name="again" type="password" autocomplete="new-password" required></label>
     <p class="error" role="alert"></p>
     <button class="primary">Save and enter</button>
@@ -53,10 +53,41 @@
   </form>
 </main>
 
+<dialog id="settings" class="popup" aria-labelledby="settings-title">
+  <form id="settings-form">
+    <h2 id="settings-title">User Settings</h2>
+    <p>Signed in as <strong id="settings-name"></strong></p>
+    <input name="username" autocomplete="username" hidden>
+    <label>Current password <input name="current" type="password" autocomplete="current-password" maxlength="200" required></label>
+    <label>New password, at least 12 characters <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label>
+    <label>Same password again <input name="again" type="password" autocomplete="new-password" required></label>
+    <p>Your other devices are signed out when you change it.</p>
+    <p class="error" role="alert"></p>
+    <div class="popup-buttons">
+      <button type="button" id="settings-close" class="quiet">Close</button>
+      <button class="primary">Change password</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="clear" class="popup" aria-labelledby="clear-title">
+  <form id="clear-form">
+    <h2 id="clear-title">Clear the playlist?</h2>
+    <p>Every video is deleted from the server, for everyone, and what is playing stops. This can’t be undone.</p>
+    <p>Uploads, downloads and conversions that are still running are cancelled too.</p>
+    <p class="error" role="alert"></p>
+    <div class="popup-buttons">
+      <button type="button" id="clear-cancel" class="quiet">Cancel</button>
+      <button class="primary">Delete all videos</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="room" class="room" hidden>
   <header>
     <h1>{{ROOM_NAME}}</h1>
     <p id="people"></p>
+    <button id="settings-open" class="quiet" aria-label="User Settings"><span class="word">User</span> Settings</button>
     <button id="logout" class="quiet">Sign out</button>
   </header>
 
@@ -91,6 +122,7 @@
     </div>
 
     <div id="playlist" class="playlist" hidden>
+      <button id="clear-open" class="quiet" hidden>Clear All</button>
       <p id="playlist-empty">Videos stay here after they play, so you can go back to them.</p>
       <ol id="playlist-items"></ol>
     </div>

@@ -7,12 +7,12 @@ import { config } from './config.js';
 import * as auth from './auth.js';
 import { handler, json, readJson, sendPage, startTimeouts } from './http.js';
 import { interceptChecks } from './letsencrypt.js';
-import { addYoutube, dropStaleSessions, handleUpgrade } from './room.js';
+import { addYoutube, clearPlaylist, dropStaleSessions, handleUpgrade, moveSession } from './room.js';
 import {
   addressKey, clientAddress, forgive, isBanned, logEvent, strike, whenBanned,
 } from './security.js';
 import { currentTls, onTlsChange } from './tls.js';
-import { beginUpload, cancelUpload, receiveChunk, uploadStatus } from './uploads.js';
+import { beginUpload, cancelAllUploads, cancelUpload, receiveChunk, uploadStatus } from './uploads.js';
 
 const PAGES = {
   '/': 'index.html',
@@ -121,7 +121,7 @@ async function invite(req, res) {
   }
   auth.attemptSucceeded(attempt, address);
   if (password === undefined) return json(res, 200, { name: invited });
-  const problem = auth.passwordProblem(password);
+  const problem = auth.passwordProblem(password, invited);
   if (problem) return json(res, 400, { error: problem });
   const name = await auth.acceptInvite(code, password);
   if (!name) return json(res, 401, { error: 'That invite code was just used. Ask for a new one.' });
@@ -129,6 +129,30 @@ async function invite(req, res) {
   auth.openSession(req, res, name, 'room');
   logEvent('info', address, `${name} used their invite code and created a password`);
   json(res, 200, { name });
+}
+
+// People change their own password here. Their other devices are signed out,
+// because every session belongs to the password it was opened with.
+async function changePassword(req, res, user) {
+  const { current, password } = await readJson(req);
+  if (typeof current !== 'string' || current.length > 200) return json(res, 400, { error: 'Enter your current password.' });
+  const address = clientAddress(req);
+  if (!auth.allowAttempt(user.name, address)) return refuseBlocked(res, address, 'passwords');
+  if (!(await auth.checkPassword(user.name, current))) {
+    logEvent('alert', address, `Wrong current password while changing it, for ${user.name}`, `change ${user.name}`);
+    if (strike('attempt', address)) return json(res, 429, { error: TOO_MANY });
+    return json(res, 400, { error: 'The current password is wrong.' });
+  }
+  auth.attemptSucceeded(user.name, address);
+  const problem = password === current ? 'Choose a password you haven’t used here before.' : auth.passwordProblem(password, user.name);
+  if (problem) return json(res, 400, { error: problem });
+  await auth.changePassword(user.name, password);
+  forgive(address);
+  // This device stays connected, under its new session.
+  moveSession(user.sessionId, auth.openSession(req, res, user.name, 'room'));
+  logEvent('info', address, `${user.name} changed their password`);
+  json(res, 200, {});
+  dropStaleSessions();
 }
 
 // Browsers ask for these by themselves.
@@ -153,11 +177,18 @@ async function route(req, res) {
   if (pathname === '/api/invite' && method === 'POST') return invite(req, res);
 
   const user = auth.currentUser(req, 'room');
-  const known = /^\/(api\/(me|logout|youtube|uploads(\/[0-9a-f-]{36})?)|media\/.*)$/.test(pathname);
+  const known = /^\/(api\/(me|logout|password|playlist|youtube|uploads(\/[0-9a-f-]{36})?)|media\/.*)$/.test(pathname);
   if (!known) return notFound(req, res, pathname, Boolean(user));
   if (!user) return json(res, 401, { error: 'Please sign in.' });
 
   if (pathname === '/api/me' && method === 'GET') return json(res, 200, { name: user.name, admin: user.admin });
+  if (pathname === '/api/password' && method === 'POST') return changePassword(req, res, user);
+  if (pathname === '/api/playlist' && method === 'DELETE') {
+    if (!user.admin) return json(res, 403, { error: 'Only the admin can clear the playlist.' });
+    cancelAllUploads();
+    clearPlaylist(user);
+    return json(res, 200, {});
+  }
   if (pathname === '/api/logout' && method === 'POST') {
     auth.closeSession(req, res, 'room');
     dropStaleSessions();

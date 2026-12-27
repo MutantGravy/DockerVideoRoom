@@ -67,6 +67,14 @@ label input { color: var(--text); }
 .login button { padding: 11px; }
 .login p:not(.error) { color: var(--soft); }
 
+/* Dialogs */
+.popup { margin: auto; width: min(92vw, 380px); max-height: 94dvh; padding: 22px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.popup::backdrop { background: #0009; }
+.popup form { display: grid; gap: 14px; }
+.popup p:not(.error) { color: var(--soft); }
+.popup-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+header .quiet { flex: none; }
+
 /* Room */
 .room {
   height: 100dvh;
@@ -187,6 +195,8 @@ input[type=range]:disabled::-moz-range-thumb { visibility: hidden; }
 
 /* Playlist */
 .playlist { flex: 0 1 auto; max-height: 38%; min-height: 64px; overflow-y: auto; background: var(--panel); border-radius: 12px; padding: 6px; }
+#clear-open { display: block; margin: 0 0 4px auto; }
+#clear-open[hidden] { display: none; }
 #playlist-empty { color: var(--soft); padding: 10px 12px; }
 #playlist-items li { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
 #playlist-items li.current { background: var(--raised); }
@@ -358,7 +368,8 @@ input::file-selector-button { font: inherit; color: var(--text); background: var
   .icon { width: 34px; }
   .buttons { gap: 2px; }
   .labelled { padding: 9px 10px; margin-left: 2px; }
-  .labelled .word { display: none; }
+  .labelled .word, header .word { display: none; }
+  header .quiet { padding-inline: 8px; }
 }
 /* Beside a small picture there is only room for one line per choice. */
 @media (max-width: 560px) {

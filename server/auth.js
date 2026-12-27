@@ -1,6 +1,7 @@
 // People, passwords, invite codes and sessions.
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
+import zxcvbn from 'zxcvbn';
 import { db, save } from './store.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -26,10 +27,19 @@ export const setupDone = () => Boolean(findAdmin()?.hash);
 export const isAdmin = (name) => Boolean(findUser(name)?.admin);
 export const userExists = (name) => Boolean(findUser(name));
 export const validName = (name) => /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,29}$/u.test(name);
-export const passwordProblem = (password) => (
-  typeof password !== 'string' || password.length < 8 || password.length > 200
-    ? 'Use at least 8 characters for the password.' : null
-);
+
+// Only for new passwords. Old ones are stored as fingerprints and can't be judged.
+export function passwordProblem(password, name) {
+  if (typeof password !== 'string' || password.length < 12 || password.length > 200) return 'Use at least 12 characters for the password.';
+  const squeeze = (s) => s.toLowerCase().replace(/[\s._-]/g, '');
+  if (squeeze(name).length > 2 && squeeze(password).includes(squeeze(name))) return 'Don’t use the username in the password.';
+  // Knows common passwords, words, names, dates and keyboard patterns. 3 of 4 means
+  // that even somebody who tries millions of guesses doesn't get there.
+  if (zxcvbn(password.slice(0, 72), [name, db.settings.roomName]).score < 3) {
+    return 'That password is easy to guess. Try four unrelated words, such as an animal, a colour, a place and a tool.';
+  }
+  return null;
+}
 
 const inviteWorks = (invite) => Boolean(invite) && (invite.expires === null || invite.expires > Date.now());
 
@@ -193,6 +203,7 @@ export function openSession(req, res, name, scope) {
   db.sessions[sha(token)] = { user: name, scope, expires: now + ms, credential: findUser(name).hash };
   save();
   setCookie(req, res, scope, token, ms);
+  return sha(token);
 }
 
 export function closeSession(req, res, scope) {

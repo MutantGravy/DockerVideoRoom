@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "acme-client": "^5.4.0",
-    "ws": "^8.23.4"
+    "ws": "^8.23.4",
+    "zxcvbn": "4.4.2"
   },
   "repository": {
     "type": "git",

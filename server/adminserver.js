@@ -96,7 +96,7 @@ async function setup(req, res) {
   const body = await readJson(req);
   const username = text(body.username, 100);
   if (!auth.validName(username)) throw new HttpError(400, NAME_HELP);
-  const problem = auth.passwordProblem(body.password);
+  const problem = auth.passwordProblem(body.password, username);
   if (problem) throw new HttpError(400, problem);
   if (auth.userExists(username)) throw new HttpError(400, 'Someone in the room already has that username. Choose another.');
   const maxUploadGB = readUploadLimit(body.maxUploadGB);
@@ -245,7 +245,7 @@ async function route(req, res) {
         throw new HttpError(400, 'The current password is wrong.');
       }
       auth.attemptSucceeded(attempt, address);
-      const problem = auth.passwordProblem(password);
+      const problem = auth.passwordProblem(password, user.name);
       if (problem) throw new HttpError(400, problem);
       await auth.changePassword(user.name, password);
       auth.openSession(req, res, user.name, 'admin');

@@ -60,6 +60,7 @@ export async function receiveChunk(user, id, offset, req) {
   up.touched = Date.now();
   try {
     await pipeline(req, fs.createWriteStream(partFile(id), { flags: 'r+', start: offset }));
+    if (uploads[id] !== up) throw new HttpError(404, 'This upload was stopped.');
     up.received = offset + length;
     save();
   } finally {
@@ -79,6 +80,15 @@ export function cancelUpload(user, id) {
   const up = find(user, id);
   delete uploads[up.id];
   fs.rm(partFile(up.id), { force: true }, () => {});
+}
+
+// A piece that is arriving right now finds its upload gone, see receiveChunk.
+export function cancelAllUploads() {
+  for (const id of Object.keys(uploads)) {
+    delete uploads[id];
+    fs.rm(partFile(id), { force: true }, () => {});
+  }
+  save();
 }
 
 export function startUploads() {

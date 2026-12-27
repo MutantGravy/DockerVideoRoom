@@ -23,7 +23,7 @@
     </div>
     <p>The defaults are fine unless another program uses them. On your router, forward only port 443, to the HTTPS port.</p>
     <label>Admin username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30" required></label>
-    <label>Password, at least 8 characters <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+    <label>Password, at least 12 characters <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label>
     <label>Same password again <input name="again" type="password" autocomplete="new-password" required></label>
     <p class="error" role="alert"></p>
     <button class="primary">Create admin account</button>
@@ -197,7 +197,7 @@
     <form id="password-form" class="fields">
       <input name="username" autocomplete="username" hidden>
       <label class="wide">Current password <input name="current" type="password" autocomplete="current-password" required></label>
-      <label>New password <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+      <label>New password, at least 12 characters <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label>
       <label>New password again <input name="again" type="password" autocomplete="new-password" required></label>
       <button class="primary">Change password</button>
       <p class="error" role="alert"></p>

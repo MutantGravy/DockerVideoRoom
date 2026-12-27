@@ -39,7 +39,10 @@ To update, get the new source, build the image again and redeploy the stack unde
 
 - Add a person on the admin page and send them the invite code or link. It works once and lets them choose
   their own password. You choose how long codes stay valid, from a day to no time limit.
+- People can change their own password under **User Settings** in the room. That signs them out on their other devices.
 - **Reset password** signs the person out, stops the old password and makes a new invite code.
+- New passwords need at least 12 characters. Easily guessed ones, and those containing the username, are refused. Older passwords keep
+  working until they are changed or reset.
 - Passwords are stored only as scrambled fingerprints, so nobody can look them up, including the admin.
 - **Forgot the admin password?** Open a shell in the container, run `touch /data/reset-admin`, and restart the
   container. The admin page then asks you to set up the admin account again. Everything else stays.
@@ -64,6 +67,8 @@ To update, get the new source, build the image again and redeploy the stack unde
 - FFmpeg reads the upload, so MP4, MKV, MOV, AVI, WMV, WebM, FLV, MPG, TS, M2TS, GIF and others work. H.264 video is only
   repackaged, which is quick. Everything else is converted, and a long film can take a while.
 - Videos are stored on the server in the `room-data` volume. The original is deleted after conversion.
+- The admin can delete all of them at once with **Clear All**, at the top of the playlist in the room. That also stops uploads,
+  downloads and conversions that are still running.
 - While converting, a video needs about twice its size: about 60 GB free for a 30 GB file. Uploads that wouldn't fit are refused.
 - Afterwards the server makes lighter versions (720p and 480p) in the background, for phones and slow connections. Videos can be
   watched meanwhile. Together they add up to about 1.7 GB per hour of video, and they are skipped where the video is already light
