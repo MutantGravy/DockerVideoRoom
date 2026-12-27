@@ -6,6 +6,8 @@ services:
   room:
     build: .
     image: video-streaming-room:latest
+    # Built here, not downloaded, also when "Re-pull image" is on in Portainer.
+    pull_policy: build
     init: true
     restart: unless-stopped
     # The room opens its ports directly on the server, so that they can be

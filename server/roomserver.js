@@ -45,7 +45,8 @@ function sendMedia(req, res, id, name) {
   const headers = {
     'Content-Type': MEDIA_TYPES[name.split('.').pop()],
     'Accept-Ranges': 'bytes',
-    'Cache-Control': 'private, max-age=86400',
+    // The list of sizes grows when lighter versions are ready.
+    'Cache-Control': name === 'master.m3u8' ? 'no-cache' : 'private, max-age=86400',
   };
   let start = 0;
   let end = size - 1;

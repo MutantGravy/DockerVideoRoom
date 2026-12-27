@@ -1,10 +1,13 @@
 // Turns whatever was uploaded into something every current browser can play:
-//   video.mp4                 one audio track (or none)
-//   master.m3u8 + s*.m4s      several audio tracks, so viewers can switch
+//   master.m3u8               lists what follows, for the player to choose from
+//   s0.m3u8, s0.m4s           the picture
+//   s1.m3u8, s1.m4s ...       each audio track
+//   l0.m3u8, l0.m4s ...       smaller pictures for slow connections, made later
 //   sub0.vtt, sub1.json ...   embedded subtitles, as text or as pictures
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { db } from './store.js';
 import { program } from './tools.js';
@@ -18,9 +21,10 @@ const SAFE_INPUT = [
 ];
 const FFMPEG = ['-hide_banner', '-nostdin', '-v', 'error', '-y'];
 
-function run(cmd, args, signal, onLine) {
+function run(cmd, args, signal, onLine, background = false) {
   return new Promise((resolve, reject) => {
     const child = spawn(program(cmd), args, { stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL' });
+    if (background && child.pid) os.setPriority(child.pid, 15); // everything else goes first
     let out = '';
     let err = '';
     let pending = '';
@@ -93,14 +97,16 @@ function videoFilter(v) {
   return filters.join(',');
 }
 
-// Browsers can't switch audio tracks inside an MP4, but they can in HLS.
+// Kept in short pieces (HLS), with the sound apart from the picture. That way
+// viewers can switch the audio track or the quality without a break.
+const PIECES = [
+  '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_flags', 'single_file+independent_segments', '-hls_playlist_type', 'vod',
+];
 function outputFor(dir, audioCount) {
-  if (audioCount < 2) return ['-movflags', '+faststart', '-f', 'mp4', path.join(dir, 'video.mp4')];
   const audio = Array.from({ length: audioCount }, (_, i) => `a:${i},agroup:audio${i ? '' : ',default:yes'}`);
   return [
-    '-f', 'hls', '-hls_segment_type', 'fmp4', '-hls_flags', 'single_file+independent_segments',
-    '-hls_time', '6', '-hls_playlist_type', 'vod', '-master_pl_name', 'master.m3u8',
-    '-var_stream_map', `v:0,agroup:audio ${audio.join(' ')}`, path.join(dir, 's%v.m3u8'),
+    ...PIECES, '-hls_time', '6',
+    '-var_stream_map', audioCount ? `v:0,agroup:audio ${audio.join(' ')}` : 'v:0', path.join(dir, 's%v.m3u8'),
   ];
 }
 
@@ -139,13 +145,105 @@ async function makePlayable(input, dir, info, signal, onProgress) {
 }
 
 // The real length of what was made, which can differ from what the upload claims.
-async function madeDuration(dir, several, signal) {
-  if (!several) {
-    const made = await probe(path.join(dir, 'video.mp4'), signal, true);
-    return made.video ? made.duration : 0;
-  }
+async function madeDuration(dir) {
   const playlist = await fs.readFile(path.join(dir, 's0.m3u8'), 'utf8');
   return [...playlist.matchAll(/^#EXTINF:([\d.]+)/gm)].reduce((sum, m) => sum + Number(m[1]), 0);
+}
+
+// Lists the picture sizes and audio tracks for the player. It picks a size by
+// how much data each one needs, so that is measured from the finished files.
+async function writeMaster(dir, audioCount, lighter, signal) {
+  const lines = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS'];
+  const sound = { peak: 0, average: 0 };
+  for (let i = 1; i <= audioCount; i++) {
+    const { peak, average } = await dataRate(path.join(dir, `s${i}.m3u8`));
+    sound.peak = Math.max(sound.peak, peak);
+    sound.average = Math.max(sound.average, average);
+    lines.push(`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="audio_${i}",DEFAULT=${i === 1 ? 'YES' : 'NO'},AUTOSELECT=YES,URI="s${i}.m3u8"`);
+  }
+  for (const name of ['s0', ...lighter.map((l) => l.name)]) {
+    const { peak, average } = await dataRate(path.join(dir, `${name}.m3u8`));
+    const { video } = await probe(path.join(dir, `${name}.m4s`), signal, true);
+    const codec = `avc1.${[PROFILE[video.profile] ?? 0x6400, video.level].map((n, i) => n.toString(16).padStart(i ? 2 : 4, '0')).join('')}`;
+    lines.push(
+      `#EXT-X-STREAM-INF:BANDWIDTH=${peak + sound.peak},AVERAGE-BANDWIDTH=${average + sound.average},`
+      + `RESOLUTION=${video.width}x${video.height},CODECS="${codec}${audioCount ? ',mp4a.40.2' : ''}"${audioCount ? ',AUDIO="audio"' : ''}`,
+      `${name}.m3u8`,
+    );
+  }
+  const file = path.join(dir, 'master.m3u8');
+  await fs.writeFile(`${file}.tmp`, `${lines.join('\n')}\n`);
+  await fs.rename(`${file}.tmp`, file);
+}
+const PROFILE = { 'Constrained Baseline': 0x42e0, Baseline: 0x4200, Main: 0x4d40, High: 0x6400 };
+
+// Bits per second, on average and in the most demanding piece.
+async function dataRate(playlist) {
+  const pieces = [...(await fs.readFile(playlist, 'utf8')).matchAll(/^#EXTINF:([\d.]+).*\n#EXT-X-BYTERANGE:(\d+)/gm)]
+    .map((m) => ({ seconds: Number(m[1]), bits: Number(m[2]) * 8 }));
+  const sum = (key) => pieces.reduce((total, p) => total + p[key], 0);
+  return {
+    peak: Math.round(Math.max(1, ...pieces.filter((p) => p.seconds > 0.5).map((p) => p.bits / p.seconds))),
+    average: Math.round(sum('bits') / (sum('seconds') || 1)) || 1,
+  };
+}
+
+// ---------- lighter versions ----------
+// A phone on a weak connection can't keep up with a full-size film, so smaller
+// copies are made after the video is ready. The player then switches by itself.
+
+const LIGHTER = [
+  { height: 720, rate: 2800, quality: 23 },
+  { height: 480, rate: 1000, quality: 25 },
+];
+
+// Which copies are worth making, and about how much space they take.
+export async function lighterPlan(dir, file, signal) {
+  const picture = path.join(dir, file === 'video.mp4' ? file : 's0.m4s');
+  const info = await probe(picture, signal, true);
+  const [{ size }, duration] = [await fs.stat(picture), info.duration || 1];
+  const rate = (size * 8) / duration / 1000;
+  const shortSide = Math.min(info.video.width, info.video.height);
+  const sizes = LIGHTER.filter((l) => rate > l.rate * 1.5 && shortSide >= l.height * 0.75);
+  const copies = sizes.reduce((sum, l) => sum + (l.rate * 1000 * duration) / 8, 0);
+  return { sizes, bytes: copies + (file === 'video.mp4' ? size : 0) };
+}
+
+// Works in `tmp` and moves the results next to the video at the end. Videos
+// from before this existed are one MP4 file, which is cut into pieces first.
+export async function makeLighter(dir, tmp, { file, audio }, sizes, signal) {
+  let input = path.join(dir, 's0.m4s');
+  if (file === 'video.mp4') {
+    await run('ffmpeg', [
+      ...FFMPEG, '-i', path.join(dir, file), '-map', '0:v:0', ...audio.flatMap((_, i) => ['-map', `0:a:${i}`]),
+      '-c', 'copy', ...outputFor(tmp, audio.length),
+    ], signal, undefined, true);
+    input = path.join(tmp, 's0.m4s');
+  }
+  const lighter = sizes.map(({ height }, i) => ({ name: `l${i}`, height }));
+  // Frames that refer to later ones need a head start. Where the original has
+  // none, FFmpeg would delay the picture, and it would no longer fit the sound.
+  const { video } = await probe(input, signal, true);
+  const [frames, seconds] = (video.avg_frame_rate || '').split('/').map(Number);
+  const headStart = Number(video.start_time) * (frames / seconds) >= 1.9;
+  if (sizes.length) {
+    const scaled = sizes.map(({ height }, i) => (
+      `[c${i}]scale=w='trunc(iw*min(1,${height}/min(iw,ih))/2)*2':h='trunc(ih*min(1,${height}/min(iw,ih))/2)*2',format=yuv420p[o${i}]`));
+    await run('ffmpeg', [
+      // The original times are kept, because the sound is shared.
+      ...FFMPEG, '-copyts', '-i', input,
+      '-filter_complex', `[0:v:0]split=${sizes.length}${sizes.map((_, i) => `[c${i}]`).join('')};${scaled.join(';')}`,
+      ...sizes.flatMap(({ rate, quality }, i) => [
+        '-map', `[o${i}]`, `-c:v:${i}`, 'libx264', `-preset:v:${i}`, 'veryfast', `-profile:v:${i}`, 'high', `-crf:v:${i}`, String(quality),
+        `-maxrate:v:${i}`, `${rate}k`, `-bufsize:v:${i}`, `${rate * 2}k`, ...(headStart ? [] : [`-bf:v:${i}`, '0']),
+      ]),
+      '-fps_mode', 'passthrough', '-force_key_frames', 'expr:gte(t,n_forced*2)', '-map_metadata', '-1',
+      ...PIECES, '-hls_time', '4', '-var_stream_map', sizes.map((_, i) => `v:${i}`).join(' '), path.join(tmp, 'l%v.m3u8'),
+    ], signal, undefined, true);
+  }
+  for (const f of await fs.readdir(tmp)) await fs.rename(path.join(tmp, f), path.join(dir, f));
+  await writeMaster(dir, audio.length, lighter, signal);
+  return lighter;
 }
 
 // ---------- subtitles ----------
@@ -268,13 +366,14 @@ export async function convert(input, dir, signal, onProgress) {
   const info = await probe(input, signal);
   if (!info.video) throw new Error('NO_VIDEO');
 
-  const several = info.audio.length > 1;
   await makePlayable(input, dir, info, signal, onProgress);
-  const duration = await madeDuration(dir, several, signal);
+  const duration = await madeDuration(dir);
   if (!duration) throw new Error('Conversion produced no playable video');
 
+  await writeMaster(dir, info.audio.length, [], signal);
+
   return {
-    file: several ? 'master.m3u8' : 'video.mp4',
+    file: 'master.m3u8',
     duration,
     audio: info.audio.map(describeTrack),
     subtitles: await extractSubtitles(input, dir, info, duration, signal),

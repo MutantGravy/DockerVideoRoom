@@ -4,11 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
-import { convert } from './convert.js';
+import { convert, lighterPlan, makeLighter } from './convert.js';
 import { currentUser, sessionValid } from './auth.js';
 import { HttpError } from './http.js';
 import { clientAddress, logEvent } from './security.js';
 import { db, save } from './store.js';
+import { spareSpace } from './space.js';
 import { onToolsChange } from './tools.js';
 import { downloadVideo, videoIdFrom, youtubeReady } from './youtube.js';
 
@@ -93,6 +94,7 @@ setInterval(() => {
 function playVideo(id) {
   resumeWhenJoined = clients.size === 0;
   setPlayback({ videoId: id, playing: clients.size > 0, position: 0, ended: false });
+  dropOldFiles();
 }
 
 function neighbour(step) {
@@ -243,6 +245,7 @@ async function convertNext() {
     if (!findVideo(pb.videoId) || pb.ended) playVideo(video.id);
   }
   convertNext();
+  lightenNext();
 }
 
 function removeVideo(video) {
@@ -254,10 +257,66 @@ function removeVideo(video) {
   db.videos.splice(db.videos.indexOf(video), 1);
   save();
   if (fetching?.id === video.id) fetching.abort.abort();
+  if (lightening?.id === video.id) lightening.abort.abort();
+  postponed.clear();
   if (job?.id === video.id) job.abort.abort();
   else fs.rmSync(sourceFile(video.id), { force: true });
   fs.rm(videoFolder(video.id), { recursive: true, force: true, maxRetries: 3 }, (err) => err && console.error('Could not delete video:', err.message));
   sendPlaylist();
+  lightenNext();
+}
+
+// ---------- lighter versions for slow connections ----------
+// Made one at a time in the background. `lighter` is missing until a video has
+// had its turn, and an empty list means that it needs none.
+
+let lightening = null; // { id, abort }
+
+async function lightenNext() {
+  if (lightening || shuttingDown) return;
+  const waiting = db.videos.filter((v) => v.status === 'ready' && !v.lighter && !postponed.has(v.id));
+  // What people are watching matters most, then what they added last.
+  const video = waiting.find((v) => v.id === pb.videoId) ?? waiting.at(-1);
+  if (!video) return;
+  const abort = new AbortController();
+  lightening = { id: video.id, abort };
+  const tmp = path.join(config.uploadDir, `${video.id}.lighter`);
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(tmp);
+    const { sizes, bytes } = await lighterPlan(videoFolder(video.id), video.file, abort.signal);
+    if (sizes.length && spareSpace() < bytes + 2e9) {
+      postponed.add(video.id);
+    } else if (!sizes.length) {
+      video.lighter = [];
+    } else {
+      const lighter = await makeLighter(videoFolder(video.id), tmp, video, sizes, abort.signal);
+      // Someone may still be watching the old file, so it goes later.
+      if (video.file === 'video.mp4') Object.assign(video, { file: 'master.m3u8', oldFile: 'video.mp4' });
+      video.lighter = lighter;
+    }
+  } catch (err) {
+    if (!abort.signal.aborted) {
+      console.error(`No lighter version of "${video.title}":`, err.message);
+      postponed.add(video.id);
+    }
+  }
+  if (shuttingDown) return;
+  fs.rmSync(tmp, { recursive: true, force: true });
+  if (abort.signal.aborted) fs.rm(videoFolder(video.id), { recursive: true, force: true, maxRetries: 3 }, () => {});
+  lightening = null;
+  save();
+  if (video.lighter?.length) sendPlaylist();
+  lightenNext();
+}
+const postponed = new Set(); // tried again after a restart or when space is freed
+
+function dropOldFiles() {
+  for (const v of db.videos) {
+    if (!v.oldFile || v.id === pb.videoId) continue;
+    fs.rmSync(path.join(videoFolder(v.id), v.oldFile), { force: true });
+    delete v.oldFile;
+  }
 }
 
 // ---------- messages from the page ----------
@@ -405,9 +464,11 @@ export function startRoom() {
       if (!exists) v.error = 'The upload was lost. Please add it again';
     }
   }
+  dropOldFiles();
   save();
   convertNext();
   fetchNext();
+  lightenNext();
 }
 
 export function stopRoom() {
@@ -417,5 +478,6 @@ export function stopRoom() {
   shuttingDown = true;
   job?.abort.abort();
   fetching?.abort.abort();
+  lightening?.abort.abort();
   for (const c of clients) c.ws.close(1001, 'restarting');
 }

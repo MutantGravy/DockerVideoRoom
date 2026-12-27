@@ -65,6 +65,9 @@ To update, get the new source, build the image again and redeploy the stack unde
   repackaged, which is quick. Everything else is converted, and a long film can take a while.
 - Videos are stored on the server in the `room-data` volume. The original is deleted after conversion.
 - While converting, a video needs about twice its size: about 60 GB free for a 30 GB file. Uploads that wouldn't fit are refused.
+- Afterwards the server makes lighter versions (720p and 480p) in the background, for phones and slow connections. Videos can be
+  watched meanwhile. Together they add up to about 1.7 GB per hour of video, and they are skipped where the video is already light
+  or where the disk is nearly full. Videos from before this feature get theirs after the update.
 - An interrupted upload carries on by itself as long as the page stays open, even if the server restarts.
 - Embedded audio tracks and subtitles are kept, including Blu-ray and DVD picture subtitles. Styled (ASS) subtitles are shown
   as plain text. Closed captions inside the video picture data (CEA-608) are not read.
@@ -85,13 +88,15 @@ Open **YouTube and updates** on the admin page and download yt-dlp and Deno. Eve
 - **yt-dlp, Deno and FFmpeg:** press Update on the admin page. A download is checked against its published checksum and tried out first, and
   the old version stays if anything is wrong. If YouTube links stop working, update yt-dlp first.
 - **Node.js and Debian** are part of the container. The admin page says when a newer Node.js is out. To get it:
-  - In Portainer, open Images and pull `node:lts-slim`. Then open the stack and choose Pull and redeploy, with "Re-pull image" off.
+  - In Portainer, open Images and pull `node:lts-slim`. Then open the stack and choose Pull and redeploy.
   - With Docker Compose, run `docker compose build --pull` and then `docker compose up -d`.
 
 ## In the room
 
 - Play, pause, moving the position, Previous, Next and playlist picks happen for everyone.
-- Volume, full screen, audio track and subtitles are personal.
+- Volume, full screen, quality, audio track and subtitles are personal.
+- The quality follows each person's connection by itself, or can be chosen under the subtitles button. Someone who falls behind
+  catches up by playing slightly faster, and only jumps when far behind. The room never waits for them.
 - Videos stay in the playlist. The person who added one, or the admin, can remove it, which deletes it from the server.
 - When everyone leaves, the video pauses. It carries on when someone returns.
 

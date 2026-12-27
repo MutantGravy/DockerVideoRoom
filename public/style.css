@@ -359,3 +359,10 @@ input::file-selector-button { font: inherit; color: var(--text); background: var
   .labelled { padding: 9px 10px; margin-left: 2px; }
   .labelled .word { display: none; }
 }
+/* Beside a small picture there is only room for one line per choice. */
+@media (max-width: 560px) {
+  .tracks { gap: 6px; padding: 10px; }
+  .tracks label:not([hidden]) { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; }
+  .tracks select { padding: 6px 8px; }
+  .tracks p { display: none; }
+}

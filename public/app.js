@@ -222,6 +222,7 @@ const handlers = {
   },
   playlist(msg) {
     videos = msg.videos;
+    lighterArrived();
     renderPlaylist();
     renderControls();
   },
@@ -234,7 +235,11 @@ const handlers = {
     renderControls();
   },
   playback(msg) {
+    // Somebody moved the video, so go there at once, however far it is.
+    const before = targetPosition();
+    const sameVideo = msg.videoId === playback.videoId;
     playback = msg;
+    if (sameVideo && Math.abs(targetPosition() - before) > 1) mustJump = true;
     renderPlaylist();
     applyPlayback();
   },
@@ -254,6 +259,10 @@ const handlers = {
 const currentVideo = () => videos.find((v) => v.id === playback.videoId);
 let loadedId = null;
 let lastJump = 0;
+let mustJump = false;
+let stalls = 0; // how often this video had to stop and load
+let jumpedAt = 0; // when the last jump started, until it has loaded
+let loadTime = 1; // seconds it takes to get going again after a jump
 let scrubbing = false;
 
 function targetPosition() {
@@ -263,15 +272,33 @@ function targetPosition() {
 
 let hls = null;
 
+// What the last visit learned about this connection. Without that, phones
+// start small and computers start large.
+const smallScreen = matchMedia('(pointer: coarse)').matches;
+const knownSpeed = () => Number(localStorage.getItem('speed')) || (smallScreen ? 1.5e6 : 8e6);
+
 function loadVideo(id) {
   loadedId = id;
+  stalls = 0;
+  jumpedAt = 0;
+  loadedLighter = false;
   hls?.destroy();
   hls = null;
   clearTracks();
   const v = id && currentVideo();
   const url = v && `/media/${id}/${v.file}`;
   if (v && v.file.endsWith('.m3u8') && Hls.isSupported()) {
-    hls = new Hls({ startPosition: targetPosition(), maxBufferLength: 30, backBufferLength: 30 });
+    loadedLighter = Boolean(v.lighter?.length);
+    hls = new Hls({
+      startPosition: targetPosition(),
+      // Load well ahead, so that a weak moment in the connection goes unnoticed.
+      maxBufferLength: 60, maxBufferSize: 150e6, backBufferLength: 30,
+      abrEwmaDefaultEstimate: knownSpeed(), testBandwidth: false,
+      capLevelToPlayerSize: smallScreen,
+    });
+    hls.on(Hls.Events.MANIFEST_PARSED, applyQuality);
+    hls.on(Hls.Events.LEVEL_SWITCHED, renderQuality);
+    hls.on(Hls.Events.FRAG_LOADED, () => localStorage.setItem('speed', Math.round(hls?.bandwidthEstimate || knownSpeed())));
     hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, applyAudioTrack);
     hls.on(Hls.Events.ERROR, (_, data) => {
       if (data.fatal) reloadSoon();
@@ -302,7 +329,6 @@ function applyPlayback() {
     loadVideo(id);
   }
   if (id) {
-    lastJump = 0;
     keepInStep();
   }
   renderControls();
@@ -320,18 +346,41 @@ function keepInStep() {
   }
   if (video.readyState < 1) return startPlaying();
   const behind = targetPosition() - video.currentTime;
-  if (Math.abs(behind) > 0.5) {
-    // Give a slow connection time to load before jumping again.
-    if (!video.seeking && Date.now() - lastJump > 4000) {
+  if (mustJump || Math.abs(behind) > FAR_BEHIND) {
+    // Loading at the new place takes a moment, during which the others move on.
+    // Jumping again before that is done would only start the loading over.
+    if (mustJump || (!video.seeking && Date.now() - lastJump > 8000)) {
+      const ready = isLoaded(targetPosition());
       lastJump = Date.now();
-      video.currentTime = targetPosition();
+      jumpedAt = ready ? 0 : lastJump;
+      video.currentTime = Math.min(targetPosition() + (ready || mustJump ? 0 : loadTime), currentVideo()?.duration ?? Infinity);
+      mustJump = false;
     }
     video.playbackRate = 1;
   } else {
-    // Small differences are closed by playing very slightly faster or slower.
-    video.playbackRate = Math.abs(behind) < 0.06 ? 1 : 1 + Math.max(-0.08, Math.min(0.08, behind * 0.2));
+    // Smaller differences are closed by playing slightly faster or slower. A
+    // jump would throw away what is loaded and make a slow connection stall again.
+    const most = Math.abs(behind) > 2 ? 0.15 : 0.08;
+    const loaded = behind < 0 || aheadLoaded() > 3;
+    video.playbackRate = Math.abs(behind) < 0.06 || !loaded ? 1 : 1 + Math.max(-most, Math.min(most, behind * 0.2));
   }
   startPlaying();
+}
+const FAR_BEHIND = 12; // seconds
+
+function isLoaded(position) {
+  for (let i = 0; i < video.buffered.length; i++) {
+    if (video.buffered.start(i) <= position && video.buffered.end(i) > position + 2) return true;
+  }
+  return false;
+}
+function aheadLoaded() {
+  for (let i = 0; i < video.buffered.length; i++) {
+    if (video.buffered.start(i) <= video.currentTime + 0.2 && video.buffered.end(i) > video.currentTime) {
+      return video.buffered.end(i) - video.currentTime;
+    }
+  }
+  return 0;
 }
 
 function startPlaying() {
@@ -347,10 +396,17 @@ function startPlaying() {
 }
 
 video.addEventListener('loadedmetadata', () => {
-  lastJump = 0;
+  mustJump = Math.abs(targetPosition() - video.currentTime) > 0.5;
   keepInStep();
 });
-video.addEventListener('waiting', () => ($('stage-wait').hidden = false));
+video.addEventListener('waiting', () => {
+  $('stage-wait').hidden = false;
+  if (playback.playing && !video.seeking) stalls++;
+});
+video.addEventListener('playing', () => {
+  if (jumpedAt) loadTime = Math.min(6, (Date.now() - jumpedAt) / 1000);
+  jumpedAt = 0;
+});
 for (const type of ['playing', 'pause', 'emptied', 'seeked']) {
   video.addEventListener(type, () => ($('stage-wait').hidden = true));
 }
@@ -400,7 +456,10 @@ function setUpTracks(v) {
   $('subtitle-track').value = read < 0 ? '' : read;
   $('audio-choice').hidden = v.audio.length < 2;
   $('subtitle-choice').hidden = !v.subtitles.length;
-  $('tracks-toggle').hidden = v.audio.length < 2 && !v.subtitles.length;
+  const canChoose = Boolean(v.lighter?.length) && Hls.isSupported();
+  $('quality-choice').hidden = !canChoose;
+  $('tracks-toggle').hidden = v.audio.length < 2 && !v.subtitles.length && !canChoose;
+  renderQuality();
   applyAudioTrack();
   applySubtitle();
 }
@@ -477,8 +536,64 @@ function showPictureSubtitle() {
 }
 setInterval(showPictureSubtitle, 100);
 
+// ---------- quality (each viewer chooses their own) ----------
+// "Auto" leaves it to the player, which measures the connection.
+
+let loadedLighter = false; // whether the player knows about the lighter versions
+
+const levelFor = (name) => hls?.levels.findIndex((l) => l.url[0].endsWith(`/${name}.m3u8`)) ?? -1;
+
+function renderQuality() {
+  const v = currentVideo();
+  if (!v?.lighter?.length) return;
+  const now = hls && !$('tracks').hidden && hls.autoLevelEnabled ? hls.levels[hls.currentLevel] : null;
+  const height = now && Math.min(now.width, now.height);
+  const wanted = localStorage.getItem('quality') ?? '';
+  const names = [['', height ? `Auto (now ${height}p)` : 'Auto'], ['s0', 'Original'], ...v.lighter.map((l) => [l.name, `${l.height}p`])];
+  $('quality').replaceChildren(...names.map(([name, label]) => new Option(label, name)));
+  $('quality').value = chosenVersion(v, wanted);
+}
+
+// The choice is remembered as a height, because videos differ in what they have.
+const chosenVersion = (v, wanted) => (wanted === 's0' || !wanted ? wanted
+  : (v.lighter.find((l) => l.height <= Number(wanted)) ?? v.lighter.at(-1)).name);
+
+function applyQuality() {
+  const v = currentVideo();
+  if (!hls || !v?.lighter?.length) return;
+  hls.nextLevel = levelFor(chosenVersion(v, localStorage.getItem('quality') ?? ''));
+  renderQuality();
+}
+
+$('quality').addEventListener('change', () => {
+  const name = $('quality').value;
+  localStorage.setItem('quality', name === 's0' || !name ? name : currentVideo().lighter.find((l) => l.name === name).height);
+  if (loadedLighter) applyQuality();
+  else reloadHere();
+});
+
+function reloadHere() {
+  const showing = !$('tracks').hidden;
+  loadedId = null;
+  applyPlayback();
+  if (showing) showTracks(true);
+}
+
+// Lighter versions appeared while the video was on. Whoever has trouble
+// switches over at once; the others have no reason to be interrupted.
+function lighterArrived() {
+  const v = currentVideo();
+  if (!v?.lighter?.length || v.id !== loadedId || loadedLighter || !$('quality-choice').hidden) return;
+  const struggling = stalls > 1 || (playback.playing && (video.readyState < 3 || targetPosition() - video.currentTime > 2));
+  if (struggling) return reloadHere();
+  $('quality-choice').hidden = !Hls.isSupported();
+  $('tracks-toggle').hidden = false;
+  renderQuality();
+}
+
 const showTracks = (open) => {
   $('tracks').hidden = !open;
+  if (open) renderQuality();
   $('tracks-toggle').setAttribute('aria-expanded', open);
 };
 $('tracks-toggle').addEventListener('click', () => showTracks($('tracks').hidden));

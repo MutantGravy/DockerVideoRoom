@@ -84,7 +84,7 @@ export function cancelUpload(user, id) {
 export function startUploads() {
   for (const f of fs.readdirSync(config.uploadDir)) {
     const known = f.endsWith('.part') && Object.hasOwn(uploads, f.slice(0, -5));
-    if (/\.(part|converting|youtube)$/.test(f) && !known) fs.rmSync(path.join(config.uploadDir, f), { recursive: true, force: true });
+    if (/\.(part|converting|youtube|lighter)$/.test(f) && !known) fs.rmSync(path.join(config.uploadDir, f), { recursive: true, force: true });
   }
   for (const up of Object.values(uploads)) {
     const size = fs.statSync(partFile(up.id), { throwIfNoEntry: false })?.size;
