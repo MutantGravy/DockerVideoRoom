@@ -20,7 +20,7 @@ const empty = {
 };
 
 function load() {
-  for (const dir of [config.dataDir, config.uploadDir, config.videoDir, config.tlsDir]) {
+  for (const dir of [config.dataDir, config.uploadDir, config.videoDir, config.tlsDir, config.toolsDir]) {
     fs.mkdirSync(dir, { recursive: true });
   }
   if (!fs.existsSync(config.dbFile)) return structuredClone(empty);

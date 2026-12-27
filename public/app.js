@@ -202,6 +202,7 @@ const handlers = {
     msg.chat.forEach((m) => addMessage(m, true));
     $('messages').scrollTop = $('messages').scrollHeight;
     handlers.people(msg);
+    handlers.youtube({ on: msg.youtube });
     videos = msg.videos;
     playback = msg.playback;
     renderPlaylist();
@@ -242,6 +243,9 @@ const handlers = {
   },
   error(msg) {
     notice(msg.text);
+  },
+  youtube(msg) {
+    $('youtube-form').hidden = !msg.on;
   },
 };
 
@@ -519,11 +523,11 @@ function renderControls() {
   $('now').title = v?.title ?? '';
   video.style.visibility = v ? 'visible' : 'hidden';
 
-  const pending = videos.find((x) => x.status === 'converting' || x.status === 'waiting');
+  const pending = videos.find((x) => ['converting', 'waiting', 'downloading', 'queued'].includes(x.status));
   $('stage-empty').hidden = Boolean(v);
   if (!v) {
     $('stage-empty').innerText = pending
-      ? `Getting “${pending.title}” ready. ${Math.round(pending.progress * 100)}%`
+      ? `Getting “${pending.title}” ready.\n${describe(pending)}`
       : videos.some((x) => x.status === 'ready')
         ? 'Nothing is on the screen.\nPick a video from the playlist, or add a new one.'
         : 'Nothing is on the screen yet.\nThe first video you add starts playing for everyone.';
@@ -605,6 +609,8 @@ document.addEventListener('keydown', (e) => {
 // ---------- playlist ----------
 
 function describe(v) {
+  if (v.status === 'queued') return 'Waiting to download';
+  if (v.status === 'downloading') return v.progress ? `Downloading ${Math.floor(v.progress * 100)}%` : 'Getting it from YouTube';
   if (v.status === 'waiting') return 'Waiting to convert';
   if (v.status === 'converting') return v.progress >= 0.99 ? 'Almost ready' : `Converting ${Math.round(v.progress * 100)}%`;
   if (v.status === 'failed') return v.error;
@@ -782,6 +788,22 @@ $('upload').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', () => {
   addFiles($('file').files);
   $('file').value = '';
+});
+
+$('youtube-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const button = $('youtube-form').querySelector('button');
+  button.disabled = true;
+  try {
+    await api('POST', '/api/youtube', { link: $('youtube-link').value });
+    $('youtube-link').value = '';
+    notice('Added to the playlist. The server is getting it from YouTube.');
+  } catch (err) {
+    if (err.status === 401) showLogin();
+    else notice(err.message);
+  } finally {
+    button.disabled = false;
+  }
 });
 
 // The whole page accepts a drop, so a near miss does not open the file instead.

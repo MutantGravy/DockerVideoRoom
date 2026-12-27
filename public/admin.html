@@ -140,6 +140,33 @@
   </section>
 
   <section>
+    <h2>YouTube and updates</h2>
+    <p id="youtube-state"></p>
+    <ul id="tools"></ul>
+    <p>The server gets yt-dlp, Deno and FFmpeg from where their makers publish them, checks them and tries them out before using them. If YouTube links stop working, update yt-dlp first.</p>
+    <details id="node-help">
+      <summary>How to update Node.js</summary>
+      <p>Node.js runs the room itself, so it is updated together with the container. This also brings the newest Debian security fixes. The room restarts, and everything in it is kept.</p>
+      <p><strong>In Portainer:</strong> open Images, pull <code>node:lts-slim</code>, then open the room’s stack and choose Pull and redeploy. Leave “Re-pull image” off.</p>
+      <p><strong>With Docker Compose:</strong> run <code>docker compose build --pull</code> and then <code>docker compose up -d</code> in the project’s folder.</p>
+    </details>
+
+    <h3>YouTube cookies</h3>
+    <p>Only needed when YouTube asks the server to sign in or to prove it isn’t a robot. In your browser, sign in to YouTube, export a cookies.txt file with a cookie export add-on and choose it here. Use a spare Google account, because YouTube may block accounts that are used for downloading.</p>
+    <p id="cookies-state"></p>
+    <form id="cookies-form">
+      <div class="line">
+        <label>cookies.txt <input name="file" type="file" accept=".txt,text/plain" required></label>
+        <button class="primary">Upload cookies</button>
+      </div>
+      <p>Treat this file like a password. Only its YouTube cookies are kept on the server, and they are never shown again.</p>
+      <p id="cookies-error" class="error" role="alert"></p>
+      <p class="good" role="status"></p>
+    </form>
+    <p id="youtube-problem" class="warn" hidden></p>
+  </section>
+
+  <section>
     <div class="title-row">
       <h2>Security log</h2>
       <label class="check"><input id="log-all" type="checkbox"> <span>Show normal activity too</span></label>

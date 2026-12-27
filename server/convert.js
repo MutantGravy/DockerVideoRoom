@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { db } from './store.js';
+import { program } from './tools.js';
 
 // Uploaded files are untrusted. Playlist-style formats can point FFmpeg at
 // other files or web addresses, so only real media containers are accepted.
@@ -19,7 +20,7 @@ const FFMPEG = ['-hide_banner', '-nostdin', '-v', 'error', '-y'];
 
 function run(cmd, args, signal, onLine) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL' });
+    const child = spawn(program(cmd), args, { stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL' });
     let out = '';
     let err = '';
     let pending = '';

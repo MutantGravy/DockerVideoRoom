@@ -9,6 +9,7 @@ import { createRoomServer } from './roomserver.js';
 import { finishLog, logEvent, startLog } from './security.js';
 import { saveNow } from './store.js';
 import { startTls } from './tls.js';
+import { startTools } from './tools.js';
 import { startUploads } from './uploads.js';
 
 if (fs.existsSync(config.resetFile)) {
@@ -22,6 +23,7 @@ if (!setupDone()) console.log('Open the admin page to finish setting up.');
 startLog();
 startTls();
 startUploads();
+await startTools();
 startRoom();
 await startPorts(acceptAdmin, createRoomServer());
 startRenewing();

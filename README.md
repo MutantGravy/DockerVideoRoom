@@ -69,6 +69,25 @@ To update, get the new source, build the image again and redeploy the stack unde
 - Embedded audio tracks and subtitles are kept, including Blu-ray and DVD picture subtitles. Styled (ASS) subtitles are shown
   as plain text. Closed captions inside the video picture data (CEA-608) are not read.
 
+## YouTube links
+
+Open **YouTube and updates** on the admin page and download yt-dlp and Deno. Everyone in the room can then paste YouTube links.
+
+- The server downloads the video and adds it to the playlist. The size limit, the picture size and the disk space check apply here too.
+- Only links to single YouTube videos are accepted. Live streams can be added once they have ended.
+- Subtitles that the uploader added are kept. Automatic captions are not.
+- If YouTube asks for a sign-in, upload a `cookies.txt` file on the admin page. Treat that file like a password and use a spare account,
+  because YouTube may block accounts that are used for downloading.
+- Download only what you are allowed to. YouTube's terms generally don't permit downloading without permission.
+
+## Updates
+
+- **yt-dlp, Deno and FFmpeg:** press Update on the admin page. A download is checked against its published checksum and tried out first, and
+  the old version stays if anything is wrong. If YouTube links stop working, update yt-dlp first.
+- **Node.js and Debian** are part of the container. The admin page says when a newer Node.js is out. To get it:
+  - In Portainer, open Images and pull `node:lts-slim`. Then open the stack and choose Pull and redeploy, with "Re-pull image" off.
+  - With Docker Compose, run `docker compose build --pull` and then `docker compose up -d`.
+
 ## In the room
 
 - Play, pause, moving the position, Previous, Next and playlist picks happen for everyone.

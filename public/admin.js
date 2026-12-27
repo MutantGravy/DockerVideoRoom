@@ -93,6 +93,7 @@ function render(next, { settings = false } = {}) {
   }
   showSpace(state.freeGB);
   renderBans(state.bans);
+  renderTools();
   loadLog();
   $('port-warning').textContent = state.ports.httpsError && `The room is not running. ${state.ports.httpsError}`;
   $('port-warning').hidden = !state.ports.httpsError;
@@ -158,7 +159,7 @@ function renderCertificate() {
     state.letsencrypt.auto ? ' It renews by itself.' : ''}`;
 }
 
-function confirmButton(label, sureLabel, action) {
+function confirmButton(label, sureLabel, action, errorId = 'users-error') {
   const button = el('button', 'quiet', label);
   button.addEventListener('click', async () => {
     if (!button.classList.contains('sure')) {
@@ -170,11 +171,11 @@ function confirmButton(label, sureLabel, action) {
       }, 4000);
       return;
     }
-    $('users-error').textContent = '';
+    $(errorId).textContent = '';
     try {
       render(await action());
     } catch (err) {
-      $('users-error').textContent = err.message;
+      $(errorId).textContent = err.message;
     }
   });
   return button;
@@ -354,6 +355,94 @@ onSubmit('ban-form', async ({ address, hours }, form) => {
 
 onSubmit('le-form', async ({ domain, agree }) => {
   render(await api('POST', '/api/letsencrypt', { domain: domain.value, agree: agree.checked }));
+});
+
+// ---------- YouTube, tools and cookies ----------
+
+const ABOUT = {
+  'yt-dlp': ['Downloads YouTube videos.', 'https://github.com/yt-dlp/yt-dlp', 'GPL 3 or later'],
+  deno: ['Helps yt-dlp with YouTube. Recommended.', 'https://github.com/denoland/deno', 'MIT License'],
+  ffmpeg: ['Converts videos.', 'https://github.com/wader/static-ffmpeg', 'GPL 3 or later'],
+};
+const TOOL_NAMES = { ffmpeg: 'FFmpeg', deno: 'Deno' };
+
+let watchingTools = false;
+function renderTools() {
+  const { programs, node } = state.tools;
+  const row = (name, version, newest, about) => {
+    const li = el('li');
+    const who = el('div', 'who', version ? `${name} ${version}` : name);
+    if (newest) who.append(el('strong', 'newest', `Version ${newest} is out`));
+    who.append(about);
+    li.append(who);
+    return li;
+  };
+
+  const ytdlp = programs.find((p) => p.name === 'yt-dlp');
+  const deno = programs.find((p) => p.name === 'deno');
+  $('youtube-state').textContent = !ytdlp.version
+    ? 'YouTube links are off. Download yt-dlp and Deno to let everyone in the room add YouTube videos.'
+    : `YouTube links are on. Everyone in the room can add videos.${deno.version ? '' : ' Download Deno too, because some videos need it.'}`;
+
+  $('tools').replaceChildren(...programs.map((p) => {
+    const [what, link, license] = ABOUT[p.name];
+    const about = el('span', '', `${what}${p.builtIn ? ' Came with the room.' : ''} `);
+    const source = el('a', '', license);
+    Object.assign(source, { href: link, target: '_blank', rel: 'noreferrer' });
+    about.append(source);
+    const li = row(TOOL_NAMES[p.name] ?? p.name, p.version, p.newest, about);
+    if (p.working || p.error || p.said) li.firstChild.append(el('span', p.error ? 'error' : 'good', p.working || p.error || p.said));
+    const button = el('button', p.newest || !p.version ? 'primary' : '', p.version ? 'Update' : 'Download');
+    button.setAttribute('aria-label', `${button.textContent} ${p.name}`);
+    button.disabled = Boolean(p.working);
+    const problem = el('span', 'error');
+    problem.id = `problem-${p.name}`;
+    li.firstChild.append(problem);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        render(await api('POST', '/api/tools/update', { name: p.name }));
+      } catch (err) {
+        problem.textContent = err.message;
+        button.disabled = false;
+      }
+    });
+    li.append(button);
+    if (p.version && !p.builtIn && !p.working) {
+      const back = p.name === 'ffmpeg';
+      li.append(confirmButton(back ? 'Undo' : 'Remove', back ? 'Use the original?' : 'Remove it?',
+        () => api('POST', '/api/tools/remove', { name: p.name }), problem.id));
+    }
+    return li;
+  }), row('Node.js', node.version, node.newest, el('span', '', 'Runs the room. See below for how to update it.')));
+
+  const { cookies, problem } = state.youtube;
+  $('cookies-state').replaceChildren();
+  if (cookies) {
+    $('cookies-state').append(
+      `Cookies from ${day(cookies.savedAt)} are in use. ${cookies.signedIn ? '' : 'They don’t belong to a signed-in account, so they may not help. '}`,
+      confirmButton('Delete cookies', 'Delete them?', () => api('POST', '/api/cookies/remove'), 'cookies-error'),
+    );
+  }
+  $('youtube-problem').textContent = problem && `The last video that failed was “${problem.title}” on ${new Date(problem.at).toLocaleString()}. yt-dlp said: ${problem.text}`;
+  $('youtube-problem').hidden = !problem;
+
+  if (watchingTools || !programs.some((p) => p.working)) return;
+  watchingTools = true;
+  setTimeout(async () => {
+    watchingTools = false;
+    // A failed look is simply repeated, as the download goes on by itself.
+    const next = await api('GET', '/api/status').catch((err) => (err.status === 401 ? null : state));
+    if (next) render(next);
+  }, 1000);
+}
+
+onSubmit('cookies-form', async ({ file }, form) => {
+  if (file.files[0].size > 1_500_000) throw new Error('That file is too large to be a cookies.txt file.');
+  const next = await api('POST', '/api/cookies', { text: await file.files[0].text() });
+  form.reset();
+  render(next);
+  return 'Saved. New YouTube downloads use these cookies.';
 });
 
 onSubmit('settings-form', async (form) => {

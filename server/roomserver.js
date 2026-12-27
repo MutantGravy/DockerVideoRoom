@@ -7,7 +7,7 @@ import { config } from './config.js';
 import * as auth from './auth.js';
 import { handler, json, readJson, sendPage, startTimeouts } from './http.js';
 import { interceptChecks } from './letsencrypt.js';
-import { dropStaleSessions, handleUpgrade } from './room.js';
+import { addYoutube, dropStaleSessions, handleUpgrade } from './room.js';
 import {
   addressKey, clientAddress, forgive, isBanned, logEvent, strike, whenBanned,
 } from './security.js';
@@ -152,7 +152,7 @@ async function route(req, res) {
   if (pathname === '/api/invite' && method === 'POST') return invite(req, res);
 
   const user = auth.currentUser(req, 'room');
-  const known = /^\/(api\/(me|logout|uploads(\/[0-9a-f-]{36})?)|media\/.*)$/.test(pathname);
+  const known = /^\/(api\/(me|logout|youtube|uploads(\/[0-9a-f-]{36})?)|media\/.*)$/.test(pathname);
   if (!known) return notFound(req, res, pathname, Boolean(user));
   if (!user) return json(res, 401, { error: 'Please sign in.' });
 
@@ -166,6 +166,10 @@ async function route(req, res) {
   let m = /^\/media\/([0-9a-f-]{36})\/([a-z0-9]+\.(?:mp4|m4s|m3u8|vtt|json|webp))$/.exec(pathname);
   if (m && (method === 'GET' || method === 'HEAD')) return sendMedia(req, res, m[1], m[2]);
 
+  if (pathname === '/api/youtube' && method === 'POST') {
+    addYoutube(user, (await readJson(req)).link);
+    return json(res, 200, {});
+  }
   if (pathname === '/api/uploads' && method === 'POST') return json(res, 200, await beginUpload(user, await readJson(req)));
   m = /^\/api\/uploads\/([0-9a-f-]{36})$/.exec(pathname);
   if (m && method === 'GET') return json(res, 200, uploadStatus(user, m[1]));

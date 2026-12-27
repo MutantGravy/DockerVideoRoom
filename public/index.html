@@ -101,6 +101,10 @@
         <button id="upload" class="primary">Upload video</button>
         <input id="file" type="file" multiple hidden accept="video/*,.mkv,.avi,.flv,.f4v,.wmv,.asf,.ts,.mts,.m2ts,.vob,.mpg,.mpeg,.ogv,.mxf,.dv,.rm,.rmvb,.3gp,.gif">
       </div>
+      <form id="youtube-form" class="youtube" hidden>
+        <input id="youtube-link" type="url" inputmode="url" maxlength="2000" placeholder="Or paste a YouTube link" aria-label="YouTube link" autocomplete="off" required>
+        <button>Add</button>
+      </form>
       <ul id="uploads"></ul>
     </div>
   </section>

@@ -12,9 +12,11 @@ import {
 import {
   banByHand, clientAddress, isHome, liftBan, listBans, logAsText, logEntries, logEvent,
 } from './security.js';
+import { freeSpace } from './space.js';
 import { db, save } from './store.js';
 import { installCertificate, tlsInfo } from './tls.js';
-import { freeSpace } from './uploads.js';
+import { lookForUpdates, removeTool, toolStatus, updateTool } from './tools.js';
+import { cookieStatus, removeCookies, saveCookies, youtubeProblem } from './youtube.js';
 
 const PAGES = {
   '/': 'admin.html',
@@ -52,6 +54,8 @@ const status = () => ({
   freeGB: freeSpace() / 1024 ** 3,
   ports: portStatus(),
   bans: listBans(),
+  tools: toolStatus(),
+  youtube: { cookies: cookieStatus(), problem: youtubeProblem() },
 });
 
 const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
@@ -165,6 +169,7 @@ async function route(req, res) {
 
   switch (call) {
     case 'GET /api/status':
+      lookForUpdates();
       break;
     case 'POST /api/logout':
       auth.closeSession(req, res, 'admin');
@@ -207,6 +212,26 @@ async function route(req, res) {
       await requestCertificate(text(domain, 300));
       break;
     }
+    case 'POST /api/tools/update': {
+      const name = text((await readJson(req)).name, 20);
+      const address = clientAddress(req);
+      updateTool(name, (version) => logEvent('info', address, `The admin updated ${name} to version ${version}`));
+      break;
+    }
+    case 'POST /api/tools/remove': {
+      const name = text((await readJson(req)).name, 20);
+      removeTool(name);
+      logEvent('info', clientAddress(req), `The admin removed the downloaded ${name}`);
+      break;
+    }
+    case 'POST /api/cookies':
+      saveCookies((await readJson(req, 2_000_000)).text);
+      logEvent('info', clientAddress(req), 'The admin uploaded YouTube cookies');
+      break;
+    case 'POST /api/cookies/remove':
+      removeCookies();
+      logEvent('info', clientAddress(req), 'The admin deleted the YouTube cookies');
+      break;
     case 'POST /api/password': {
       const { current, password } = await readJson(req);
       const attempt = `admin page ${user.name}`;

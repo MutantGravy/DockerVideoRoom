@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { config } from './config.js';
 import { HttpError } from './http.js';
 import { addVideo } from './room.js';
+import { spareSpace } from './space.js';
 import { db, save } from './store.js';
 
 // id -> { id, title, size, received, addedBy, touched }. Kept with the room's
@@ -16,20 +17,6 @@ const busy = new Set();
 const IDLE_MS = 6 * 60 * 60 * 1000;
 const partFile = (id) => path.join(config.uploadDir, `${id}.part`);
 
-export function freeSpace() {
-  const disk = fs.statfsSync(config.uploadDir);
-  return disk.bavail * disk.bsize;
-}
-
-// The original and the converted copy exist side by side until conversion ends,
-// so uploads and videos still on their way need room as well.
-function spokenFor() {
-  let bytes = 0;
-  for (const up of Object.values(uploads)) bytes += up.size - up.received + up.size;
-  for (const v of db.videos) if (v.status === 'waiting' || v.status === 'converting') bytes += v.size;
-  return bytes;
-}
-
 export async function beginUpload(user, { name, size }) {
   if (typeof name !== 'string' || !Number.isSafeInteger(size) || size <= 0) {
     throw new HttpError(400, 'That file is empty or could not be read.');
@@ -38,10 +25,10 @@ export async function beginUpload(user, { name, size }) {
   if (size > maxUploadGB * 1024 ** 3) {
     throw new HttpError(413, `Videos can be up to ${maxUploadGB} GB.`);
   }
-  if (freeSpace() - spokenFor() < size * 2) {
+  if (spareSpace() < size * 2) {
     const gb = (bytes) => Math.max(0, bytes / 1024 ** 3).toFixed(1);
     throw new HttpError(507, `The server is short of disk space. This video needs about ${gb(size * 2)} GB while it is converted, `
-      + `and ${gb(freeSpace() - spokenFor())} GB is available.`);
+      + `and ${gb(spareSpace())} GB is available.`);
   }
   const id = crypto.randomUUID();
   const base = name.split(/[\\/]/).pop().trim();
@@ -97,7 +84,7 @@ export function cancelUpload(user, id) {
 export function startUploads() {
   for (const f of fs.readdirSync(config.uploadDir)) {
     const known = f.endsWith('.part') && Object.hasOwn(uploads, f.slice(0, -5));
-    if (/\.(part|converting)$/.test(f) && !known) fs.rmSync(path.join(config.uploadDir, f), { recursive: true, force: true });
+    if (/\.(part|converting|youtube)$/.test(f) && !known) fs.rmSync(path.join(config.uploadDir, f), { recursive: true, force: true });
   }
   for (const up of Object.values(uploads)) {
     const size = fs.statSync(partFile(up.id), { throwIfNoEntry: false })?.size;

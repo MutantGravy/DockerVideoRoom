@@ -31,7 +31,7 @@ H.264, H.265, AAC and other formats may also be covered by patents in some count
 
 ### Node.js and Debian
 
-The base image is `node:26-trixie-slim`. Node.js is under the MIT License, with other licenses for the parts it includes:
+The base image is `node:lts-slim`. Node.js is under the MIT License, with other licenses for the parts it includes:
 see `/usr/local/LICENSE` in the image. Debian packages have theirs in `/usr/share/doc/*/copyright`.
 
 ### npm packages
@@ -89,3 +89,13 @@ licenses and is used here under BSD-3-Clause.
 | tslib | 2.9.1 | 0BSD |
 | tsyringe | 4.10.0 | MIT |
 | ws | 8.23.4 | MIT |
+
+## Downloaded by the admin, if they choose to
+
+These are neither in the repository nor in the image. The admin page downloads them to the server from where their makers publish them, and the
+room starts them as separate programs.
+
+- **yt-dlp:** the code is in the public domain (Unlicense). The ready-made Linux program that is downloaded includes parts under other licenses
+  and is, as a whole, under the GNU General Public License, version 3 or later. See <https://github.com/yt-dlp/yt-dlp>.
+- **Deno:** MIT License, with other licenses for the parts it includes. See <https://github.com/denoland/deno>.
+- **Newer versions of FFmpeg:** the same build as above, under the same license.

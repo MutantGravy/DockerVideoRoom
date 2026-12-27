@@ -1,4 +1,4 @@
-FROM node:26-trixie-slim
+FROM node:lts-slim
 
 # FFmpeg and FFprobe as single self-contained programs
 COPY --from=mwader/static-ffmpeg:9.1-1 /ffmpeg /ffprobe /usr/local/bin/

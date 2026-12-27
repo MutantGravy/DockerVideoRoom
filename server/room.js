@@ -6,8 +6,11 @@ import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { convert } from './convert.js';
 import { currentUser, sessionValid } from './auth.js';
+import { HttpError } from './http.js';
 import { clientAddress, logEvent } from './security.js';
 import { db, save } from './store.js';
+import { onToolsChange } from './tools.js';
+import { downloadVideo, videoIdFrom, youtubeReady } from './youtube.js';
 
 const clients = new Set(); // { ws, user: { name, admin, sessionId }, alive, recent }
 const EMPTY_ROOM_GRACE_MS = 10_000;
@@ -128,6 +131,73 @@ export function addVideo({ id, title, addedBy, size }) {
   convertNext();
 }
 
+// ---------- YouTube ----------
+
+let fetching = null; // { id, abort }
+const WAITING_EACH = 10;
+
+export function addYoutube(user, link) {
+  if (!youtubeReady()) throw new HttpError(409, 'YouTube links are switched off at the moment.');
+  const youtube = videoIdFrom(link);
+  const same = db.videos.find((v) => v.youtube === youtube && v.status !== 'failed');
+  if (same) throw new HttpError(409, `“${same.title}” is already in the playlist.`);
+  const pending = db.videos.filter((v) => v.addedBy === user.name && (v.status === 'queued' || v.status === 'downloading'));
+  if (pending.length >= WAITING_EACH) throw new HttpError(429, `You already have ${WAITING_EACH} videos waiting. Add more when they are done.`);
+  db.videos.push({
+    id: crypto.randomUUID(), youtube, title: 'YouTube video', addedBy: user.name, addedAt: Date.now(),
+    size: 0, status: 'queued', progress: 0, duration: 0,
+  });
+  save();
+  sendPlaylist();
+  fetchNext();
+}
+
+// One at a time, which is also what YouTube minds the least.
+async function fetchNext() {
+  if (fetching) return;
+  const video = db.videos.find((v) => v.status === 'queued');
+  if (!video) return;
+  const abort = new AbortController();
+  fetching = { id: video.id, abort };
+  Object.assign(video, { status: 'downloading', progress: 0 });
+  sendPlaylist();
+  const folder = path.join(config.uploadDir, `${video.id}.youtube`);
+  let named = false;
+  let lastSent = 0;
+  try {
+    fs.rmSync(folder, { recursive: true, force: true });
+    fs.mkdirSync(folder);
+    const file = await downloadVideo(video, folder, abort.signal, ({ title, size }) => {
+      Object.assign(video, { title: title || video.title, size });
+      save();
+      sendPlaylist();
+      if (!named) note(`${video.addedBy} added “${video.title}” from YouTube`);
+      named = true;
+    }, (progress) => {
+      video.progress = progress;
+      if (Date.now() - lastSent < 700) return;
+      lastSent = Date.now();
+      broadcast({ type: 'progress', id: video.id, progress });
+    });
+    fs.renameSync(file, sourceFile(video.id));
+    Object.assign(video, { status: 'waiting', progress: 0, size: fs.statSync(sourceFile(video.id)).size });
+  } catch (err) {
+    if (!abort.signal.aborted) {
+      console.error(`Could not get ${video.youtube} from YouTube:`, err.message);
+      Object.assign(video, { status: 'failed', error: err.message });
+      note(`“${video.title}” could not be added. ${err.message}.`);
+    }
+  }
+  // After a restart the download starts again, see startRoom.
+  if (shuttingDown) return;
+  fs.rm(folder, { recursive: true, force: true, maxRetries: 3 }, (err) => err && console.error('Could not tidy up:', err.message));
+  fetching = null;
+  save();
+  sendPlaylist();
+  convertNext();
+  fetchNext();
+}
+
 async function convertNext() {
   if (job) return;
   const video = db.videos.find((v) => v.status === 'waiting');
@@ -183,6 +253,7 @@ function removeVideo(video) {
   }
   db.videos.splice(db.videos.indexOf(video), 1);
   save();
+  if (fetching?.id === video.id) fetching.abort.abort();
   if (job?.id === video.id) job.abort.abort();
   else fs.rmSync(sourceFile(video.id), { force: true });
   fs.rm(videoFolder(video.id), { recursive: true, force: true, maxRetries: 3 }, (err) => err && console.error('Could not delete video:', err.message));
@@ -282,7 +353,7 @@ function join(ws, user) {
   }
   send(client, {
     type: 'welcome', me: { name: user.name, admin: user.admin },
-    videos: db.videos, chat: db.chat, people: people(), playback: playbackMessage(),
+    videos: db.videos, chat: db.chat, people: people(), playback: playbackMessage(), youtube: youtubeReady(),
   });
   sendPeople();
 
@@ -325,7 +396,9 @@ setInterval(() => {
 let shuttingDown = false;
 
 export function startRoom() {
+  onToolsChange(() => broadcast({ type: 'youtube', on: youtubeReady() }));
   for (const v of db.videos) {
+    if (v.status === 'downloading') v.status = 'queued';
     if (v.status === 'waiting' || v.status === 'converting') {
       const exists = fs.existsSync(sourceFile(v.id));
       v.status = exists ? 'waiting' : 'failed';
@@ -334,6 +407,7 @@ export function startRoom() {
   }
   save();
   convertNext();
+  fetchNext();
 }
 
 export function stopRoom() {
@@ -342,5 +416,6 @@ export function stopRoom() {
   clearTimeout(endTimer);
   shuttingDown = true;
   job?.abort.abort();
+  fetching?.abort.abort();
   for (const c of clients) c.ws.close(1001, 'restarting');
 }

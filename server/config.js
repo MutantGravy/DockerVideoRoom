@@ -11,6 +11,8 @@ export const config = {
   videoDir: path.join(dataDir, 'videos'),
   logDir: path.join(dataDir, 'logs'),
   tlsDir: path.join(dataDir, 'tls'),
+  toolsDir: path.join(dataDir, 'tools'),
+  cookiesFile: path.join(dataDir, 'youtube-cookies.txt'),
   dbFile: path.join(dataDir, 'room.json'),
   resetFile: path.join(dataDir, 'reset-admin'),
   portFile: path.join(os.tmpdir(), 'watch-room-admin-port'),
