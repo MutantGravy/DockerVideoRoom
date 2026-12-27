@@ -99,6 +99,7 @@ Open **YouTube and updates** on the admin page and download yt-dlp and Deno. Eve
   catches up by playing slightly faster, and only jumps when far behind. The room never waits for them.
 - Videos stay in the playlist. The person who added one, or the admin, can remove it, which deletes it from the server.
 - When everyone leaves, the video pauses. It carries on when someone returns.
+- The chat is never saved. It is cleared a minute after the last person leaves, and when the server restarts.
 
 ## License
 

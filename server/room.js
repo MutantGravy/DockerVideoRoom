@@ -15,6 +15,7 @@ import { downloadVideo, videoIdFrom, youtubeReady } from './youtube.js';
 
 const clients = new Set(); // { ws, user: { name, admin, sessionId }, alive, recent }
 const EMPTY_ROOM_GRACE_MS = 10_000;
+const CHAT_GRACE_MS = 60_000;
 
 const videoFolder = (id) => path.join(config.videoDir, id);
 const sourceFile = (id) => path.join(config.uploadDir, `${id}.source`);
@@ -33,14 +34,25 @@ const people = () => [...new Set([...clients].map((c) => c.user.name))].sort((a,
 const sendPeople = () => broadcast({ type: 'people', people: people() });
 const sendPlaylist = () => broadcast({ type: 'playlist', videos: db.videos });
 
+// The chat is never saved, and it is forgotten once everyone has left, so the
+// next group doesn't see what the last one watched or wrote.
+let chat = [];
+let chatTimer = null;
+
+function forgetChatWhenEmpty() {
+  clearTimeout(chatTimer);
+  // The grace period keeps the chat through a reload or a short dropout.
+  if (!clients.size) chatTimer = setTimeout(() => (chat = []), CHAT_GRACE_MS);
+}
+
 function addChat(entry) {
   const msg = { id: crypto.randomUUID(), at: Date.now(), ...entry };
-  db.chat.push(msg);
-  if (db.chat.length > config.chatLimit) db.chat.splice(0, db.chat.length - config.chatLimit);
-  save();
+  chat.push(msg);
+  if (chat.length > config.chatLimit) chat.shift();
   broadcast({ type: 'chat', message: msg });
 }
-const note = (text) => addChat({ system: true, text });
+// Nobody is told about what happens while the room is empty.
+const note = (text) => clients.size && addChat({ system: true, text });
 
 // ---------- playback ----------
 // The server owns the clock. `position` was true at `since`; while playing,
@@ -406,13 +418,14 @@ function join(ws, user) {
   const client = { ws, user, alive: true, recent: [] };
   clients.add(client);
   clearTimeout(emptyTimer);
+  clearTimeout(chatTimer);
   if (resumeWhenJoined) {
     resumeWhenJoined = false;
     if (findVideo(pb.videoId)?.status === 'ready' && !pb.ended) setPlayback({ playing: true }, { quiet: true });
   }
   send(client, {
     type: 'welcome', me: { name: user.name, admin: user.admin },
-    videos: db.videos, chat: db.chat, people: people(), playback: playbackMessage(), youtube: youtubeReady(),
+    videos: db.videos, chat, people: people(), playback: playbackMessage(), youtube: youtubeReady(),
   });
   sendPeople();
 
@@ -431,6 +444,7 @@ function join(ws, user) {
     clients.delete(client);
     sendPeople();
     roomMaybeEmpty();
+    forgetChatWhenEmpty();
   });
 }
 

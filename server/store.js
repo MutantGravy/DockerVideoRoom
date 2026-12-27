@@ -15,7 +15,6 @@ const empty = {
   letsencrypt: { domain: '', auto: false, lastTry: 0 },
   uploads: {}, // unfinished uploads, see uploads.js
   videos: [], // playlist order
-  chat: [],
   playback: { videoId: null, playing: false, position: 0, ended: false },
 };
 
@@ -26,6 +25,7 @@ function load() {
   if (!fs.existsSync(config.dbFile)) return structuredClone(empty);
   // A damaged file throws here on purpose: starting empty would overwrite it.
   const saved = JSON.parse(fs.readFileSync(config.dbFile, 'utf8'));
+  delete saved.chat; // older versions kept the chat here
   const settings = { ...empty.settings, ...saved.settings };
   // The port used to be part of the web address.
   const [, address, port] = settings.address.match(/^(https:.*):(\d+)$/) ?? [];
