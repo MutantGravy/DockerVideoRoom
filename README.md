@@ -110,6 +110,7 @@ The **Web Browser** tab shows one browser to everyone in the room, live and with
 - It only reaches public websites over IPv4. The home network, the server itself and the admin page are blocked: the browser's
   container has no network, and the room fetches pages for it after checking every address.
 - PDFs open in it, but downloads and uploads don't work. Some sites may refuse it or ask for proof that you aren't a robot.
+  YouTube may stop a video there after a while. Add it to the playlist instead.
 - Sound takes about 0.4 Mbit/s per person, and only while something can be heard.
 - It takes up to about 750 MB of disk space, about 270 MB of memory with a simple page, and more with large sites, up to a limit of 2 GB. When nobody has it open it uses almost nothing.
 - Don't want it? Remove the `browser` part from `docker-compose.yml`, and the tab disappears. It isn't in `portainer-stack.yaml`.

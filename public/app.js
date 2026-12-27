@@ -1167,6 +1167,7 @@ function renderBrowser() {
   for (const id of ['browser-back', 'browser-forward', 'browser-reload', 'browser-go', 'browser-new']) $(id).hidden = !mine;
   $('browser-address').readOnly = !mine;
   if (document.activeElement !== $('browser-address') || !mine) $('browser-address').value = browser.url;
+  $('browser-hint').hidden = !mine || $('youtube-form').hidden || !youtubeVideo(browser.url);
   $('browser-bar').classList.toggle('loading', browser.loading);
   $('browser-tabs').replaceChildren(...browser.tabs.map((t) => {
     const li = el('li', t.active ? 'active' : '');
@@ -1306,6 +1307,28 @@ $('browser-bar').addEventListener('submit', (e) => {
   e.preventDefault();
   steer('go', { url: $('browser-address').value });
   focusTyping();
+});
+// YouTube often ends videos in a browser that runs on a server.
+function youtubeVideo(address) {
+  try {
+    const url = new URL(address);
+    const id = /(^|\.)youtube\.com$/.test(url.hostname) && (url.pathname === '/watch' ? url.searchParams.get('v') : /^\/shorts\/([^/]+)/.exec(url.pathname)?.[1]);
+    return /^[\w-]{11}$/.test(id || '') ? `https://www.youtube.com/watch?v=${id}` : null;
+  } catch {
+    return null;
+  }
+}
+$('hint-add').addEventListener('click', async () => {
+  $('hint-add').disabled = true;
+  try {
+    await api('POST', '/api/youtube', { link: youtubeVideo(browser.url), whole: false });
+    $('view-video').click();
+    notice('Added to the playlist. The server is getting it from YouTube.');
+  } catch (err) {
+    if (err.status === 401) showLogin();
+    else notice(err.message);
+  }
+  $('hint-add').disabled = false;
 });
 $('browser-address').addEventListener('focus', () => inControl() && $('browser-address').select());
 $('browser-back').addEventListener('click', () => steer('history', { step: -1 }));
