@@ -11,7 +11,7 @@ import { clientAddress, logEvent } from './security.js';
 import { db, save } from './store.js';
 import { spareSpace } from './space.js';
 import { onToolsChange } from './tools.js';
-import { downloadVideo, videoIdFrom, youtubeReady } from './youtube.js';
+import { downloadVideo, readLink, readPlaylist, youtubeReady } from './youtube.js';
 
 const clients = new Set(); // { ws, user: { name, admin, sessionId }, alive, recent }
 const EMPTY_ROOM_GRACE_MS = 10_000;
@@ -150,33 +150,128 @@ export function addVideo({ id, title, addedBy, size }) {
 let fetching = null; // { id, abort }
 const WAITING_EACH = 10;
 
-export function addYoutube(user, link) {
+// `whole` answers whether a link to a video inside a playlist means all of it.
+// Without an answer the page is told to ask.
+export function addYoutube(user, link, whole) {
   if (!youtubeReady()) throw new HttpError(409, 'YouTube links are switched off at the moment.');
-  const youtube = videoIdFrom(link);
+  const { video: youtube, list } = readLink(link);
+  if (youtube && list && typeof whole !== 'boolean') return { ask: true };
+  if (list && (whole || !youtube)) return addList(user, list, youtube);
   const same = db.videos.find((v) => v.youtube === youtube && v.status !== 'failed');
   if (same) throw new HttpError(409, `“${same.title}” is already in the playlist.`);
   const pending = db.videos.filter((v) => v.addedBy === user.name && (v.status === 'queued' || v.status === 'downloading'));
   if (pending.length >= WAITING_EACH) throw new HttpError(429, `You already have ${WAITING_EACH} videos waiting. Add more when they are done.`);
-  db.videos.push({
-    id: crypto.randomUUID(), youtube, title: 'YouTube video', addedBy: user.name, addedAt: Date.now(),
-    size: 0, status: 'queued', progress: 0, duration: 0,
-  });
+  queueVideo(youtube, 'YouTube video', user.name);
+  fetchNext();
+  return {};
+}
+
+function queueVideo(youtube, title, addedBy, listId) {
+  const video = {
+    id: crypto.randomUUID(), youtube, title, addedBy, addedAt: Date.now(),
+    size: 0, status: 'queued', progress: 0, duration: 0, listId,
+  };
+  db.videos.push(video);
   save();
   sendPlaylist();
+  return video;
+}
+
+// ---------- YouTube playlists ----------
+// A playlist waits in `db.lists` and hands over one video at a time, so that
+// the room's own playlist only shows what is there or on its way.
+
+const reading = new Map(); // list id -> AbortController
+const STRANGE_FAILURES = 3; // in a row, before the rest of a playlist is given up
+
+const listInfo = () => db.lists.map(({ id, addedBy, title, total, done, videos }) => ({ id, addedBy, title, total, done, reading: !videos }));
+const sendLists = () => broadcast({ type: 'lists', lists: listInfo() });
+
+function addList(user, youtube, start) {
+  if (db.lists.some((l) => l.youtube === youtube)) throw new HttpError(409, 'That playlist is already being added.');
+  if (db.lists.some((l) => l.addedBy === user.name)) {
+    throw new HttpError(429, 'Your last playlist is still being added. Wait until it is done, or cancel the rest of it.');
+  }
+  // `done` counts every video that had its turn, `added` those that worked.
+  const list = { id: crypto.randomUUID(), youtube, start, addedBy: user.name, title: '', videos: null, total: 0, done: 0, added: 0, failures: 0 };
+  db.lists.push(list);
+  save();
+  sendLists();
+  openList(list);
+  return { list: true };
+}
+
+async function openList(list) {
+  const abort = new AbortController();
+  reading.set(list.id, abort);
+  const folder = path.join(config.uploadDir, `${list.id}.youtube`);
+  try {
+    fs.rmSync(folder, { recursive: true, force: true });
+    fs.mkdirSync(folder);
+    const most = db.settings.maxListVideos;
+    const found = await readPlaylist({ list: list.youtube, start: list.start }, most, folder, abort.signal);
+    Object.assign(list, { title: found.title, videos: found.videos, total: found.videos.length });
+    const limited = found.total > found.videos.length ? `, the first ${found.videos.length} of ${found.total}` : `, ${found.videos.length === 1 ? '1 video' : `${found.videos.length} videos`}`;
+    note(`${list.addedBy} is adding the YouTube playlist “${list.title}”${limited}`);
+  } catch (err) {
+    if (!abort.signal.aborted) {
+      console.error(`Could not read the YouTube playlist ${list.youtube}:`, err.message);
+      endList(list, `The YouTube playlist could not be added. ${err.message}.`);
+    }
+  }
+  reading.delete(list.id);
+  // After a restart it is read again, see startRoom.
+  if (shuttingDown) return;
+  fs.rm(folder, { recursive: true, force: true, maxRetries: 3 }, (err) => err && console.error('Could not tidy up:', err.message));
+  save();
+  sendLists();
   fetchNext();
 }
 
-// One at a time, which is also what YouTube minds the least.
+function endList(list, text) {
+  const at = db.lists.indexOf(list);
+  if (at < 0) return;
+  db.lists.splice(at, 1);
+  save();
+  sendLists();
+  note(text);
+}
+
+// The next video from a playlist that isn't in the room yet. Playlists take
+// turns, so that a long one doesn't hold up the others.
+function nextFromLists() {
+  for (const list of [...db.lists]) {
+    while (list.videos?.length) {
+      const { youtube, title } = list.videos.shift();
+      list.done++;
+      const gone = /^\[(private|deleted) video\]$/i.test(title);
+      if (gone || db.videos.some((v) => v.youtube === youtube && v.status !== 'failed')) continue;
+      db.lists.splice(db.lists.indexOf(list), 1);
+      db.lists.push(list);
+      const video = queueVideo(youtube, title || 'YouTube video', list.addedBy, list.id);
+      sendLists();
+      return video;
+    }
+    if (list.videos) {
+      const left = list.total - list.added;
+      endList(list, `The YouTube playlist “${list.title}” is done. ${list.added} added${left ? `, ${left} left out because they were unavailable or already here` : ''}.`);
+    }
+  }
+}
+
+// One at a time, which is also what YouTube minds the least. Single videos go
+// before the rest of a playlist.
 async function fetchNext() {
-  if (fetching) return;
-  const video = db.videos.find((v) => v.status === 'queued');
+  if (fetching || shuttingDown) return;
+  const video = db.videos.find((v) => v.status === 'queued') ?? nextFromLists();
   if (!video) return;
   const abort = new AbortController();
   fetching = { id: video.id, abort };
   Object.assign(video, { status: 'downloading', progress: 0 });
   sendPlaylist();
+  const list = db.lists.find((l) => l.id === video.listId);
   const folder = path.join(config.uploadDir, `${video.id}.youtube`);
-  let named = false;
+  let named = Boolean(video.listId); // the playlist was announced as a whole
   let lastSent = 0;
   try {
     fs.rmSync(folder, { recursive: true, force: true });
@@ -195,11 +290,15 @@ async function fetchNext() {
     });
     fs.renameSync(file, sourceFile(video.id));
     Object.assign(video, { status: 'waiting', progress: 0, size: fs.statSync(sourceFile(video.id)).size });
+    if (list) Object.assign(list, { added: list.added + 1, failures: 0 });
   } catch (err) {
     if (!abort.signal.aborted) {
       console.error(`Could not get ${video.youtube} from YouTube:`, err.message);
-      Object.assign(video, { status: 'failed', error: err.message });
-      note(`“${video.title}” could not be added. ${err.message}.`);
+      if (list) skipFromList(list, video, err);
+      else {
+        Object.assign(video, { status: 'failed', error: err.message });
+        note(`“${video.title}” could not be added. ${err.message}.`);
+      }
     }
   }
   // After a restart the download starts again, see startRoom.
@@ -210,6 +309,14 @@ async function fetchNext() {
   sendPlaylist();
   convertNext();
   fetchNext();
+}
+
+function skipFromList(list, video, err) {
+  db.videos.splice(db.videos.indexOf(video), 1);
+  list.failures = err.strange ? list.failures + 1 : 0;
+  if (err.endsList || list.failures >= STRANGE_FAILURES) {
+    endList(list, `The YouTube playlist “${list.title}” stopped after ${list.added} of ${list.total} videos. ${err.message}.`);
+  } else note(`Skipped “${video.title}”. ${err.message}.`);
 }
 
 async function convertNext() {
@@ -390,6 +497,17 @@ const actions = {
     removeVideo(video);
     note(`${client.user.name} removed “${video.title}”`);
   },
+  cancelList(client, msg) {
+    const list = db.lists.find((l) => l.id === msg.listId);
+    if (!list) return;
+    if (!client.user.admin && list.addedBy !== client.user.name) {
+      return send(client, { type: 'error', text: 'Only the person who added a playlist, or the admin, can cancel it.' });
+    }
+    reading.get(list.id)?.abort();
+    endList(list, `${client.user.name} cancelled the rest of the YouTube playlist${list.title && ` “${list.title}”`}`);
+    const underWay = db.videos.find((v) => v.listId === list.id && (v.status === 'queued' || v.status === 'downloading'));
+    if (underWay) removeVideo(underWay);
+  },
   ping(client, msg) {
     send(client, { type: 'pong', sent: msg.sent, serverTime: Date.now() });
   },
@@ -425,7 +543,7 @@ function join(ws, user) {
   }
   send(client, {
     type: 'welcome', me: { name: user.name, admin: user.admin },
-    videos: db.videos, chat, people: people(), playback: playbackMessage(), youtube: youtubeReady(),
+    videos: db.videos, chat, people: people(), playback: playbackMessage(), youtube: youtubeReady(), lists: listInfo(),
   });
   sendPeople();
 
@@ -481,6 +599,7 @@ export function startRoom() {
   dropOldFiles();
   save();
   convertNext();
+  for (const list of db.lists) if (!list.videos) openList(list);
   fetchNext();
   lightenNext();
 }
@@ -492,6 +611,7 @@ export function stopRoom() {
   shuttingDown = true;
   job?.abort.abort();
   fetching?.abort.abort();
+  for (const abort of reading.values()) abort.abort();
   lightening?.abort.abort();
   for (const c of clients) c.ws.close(1001, 'restarting');
 }

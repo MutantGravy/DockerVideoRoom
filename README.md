@@ -74,10 +74,12 @@ To update, get the new source, build the image again and redeploy the stack unde
 
 ## YouTube links
 
-Open **YouTube and updates** on the admin page and download yt-dlp and Deno. Everyone in the room can then paste YouTube links.
+Open **YouTube and updates** on the admin page and download yt-dlp and Deno. Everyone in the room can then paste links to YouTube videos and playlists.
 
 - The server downloads the video and adds it to the playlist. The size limit, the picture size and the disk space check apply here too.
-- Only links to single YouTube videos are accepted. Live streams can be added once they have ended.
+- The videos of a playlist are downloaded one at a time, in order. Private and unavailable ones are skipped, and the person who added
+  the playlist, or the admin, can cancel the rest. The admin page sets how many videos one playlist can bring, 50 at first.
+- Only YouTube links are accepted, and no personal lists such as Watch later. Live streams can be added once they have ended.
 - Subtitles that the uploader added are kept. Automatic captions are not.
 - If YouTube asks for a sign-in, upload a `cookies.txt` file on the admin page. Treat that file like a password and use a spare account,
   because YouTube may block accounts that are used for downloading.

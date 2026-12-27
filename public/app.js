@@ -203,6 +203,7 @@ const handlers = {
     $('messages').scrollTop = $('messages').scrollHeight;
     handlers.people(msg);
     handlers.youtube({ on: msg.youtube });
+    renderLists(msg.lists);
     videos = msg.videos;
     playback = msg.playback;
     renderPlaylist();
@@ -249,8 +250,12 @@ const handlers = {
   error(msg) {
     notice(msg.text);
   },
+  lists(msg) {
+    renderLists(msg.lists);
+  },
   youtube(msg) {
     $('youtube-form').hidden = !msg.on;
+    if (!msg.on) $('youtube-ask').hidden = true;
   },
 };
 
@@ -905,21 +910,61 @@ $('file').addEventListener('change', () => {
   $('file').value = '';
 });
 
-$('youtube-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const button = $('youtube-form').querySelector('button');
-  button.disabled = true;
+// `whole` is only sent once the person has chosen between video and playlist.
+async function addFromYoutube(whole) {
+  const buttons = document.querySelectorAll('#youtube-form button, #youtube-ask button');
+  for (const b of buttons) b.disabled = true;
   try {
-    await api('POST', '/api/youtube', { link: $('youtube-link').value });
-    $('youtube-link').value = '';
-    notice('Added to the playlist. The server is getting it from YouTube.');
+    const added = await api('POST', '/api/youtube', { link: $('youtube-link').value, whole });
+    $('youtube-ask').hidden = !added.ask;
+    if (!added.ask) {
+      $('youtube-link').value = '';
+      notice(added.list
+        ? 'The server is reading the playlist. Its videos are added one after the other.'
+        : 'Added to the playlist. The server is getting it from YouTube.');
+    }
   } catch (err) {
+    $('youtube-ask').hidden = true;
     if (err.status === 401) showLogin();
     else notice(err.message);
   } finally {
-    button.disabled = false;
+    for (const b of buttons) b.disabled = false;
   }
+  if (!$('youtube-ask').hidden) $('ask-one').focus();
+}
+$('youtube-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  addFromYoutube();
 });
+$('youtube-link').addEventListener('input', () => ($('youtube-ask').hidden = true));
+$('ask-one').addEventListener('click', () => addFromYoutube(false));
+$('ask-all').addEventListener('click', () => addFromYoutube(true));
+$('ask-cancel').addEventListener('click', () => {
+  $('youtube-ask').hidden = true;
+  $('youtube-link').value = '';
+});
+
+// YouTube playlists that are still being added.
+function renderLists(lists) {
+  const focused = document.activeElement?.closest?.('#lists li')?.dataset.id;
+  $('lists').replaceChildren(...lists.map((l) => {
+    const li = el('li');
+    li.dataset.id = l.id;
+    li.append(
+      el('span', 'title', l.title || 'YouTube playlist'),
+      el('span', 'detail', l.reading ? 'Reading the playlist' : `Video ${l.done} of ${l.total}`),
+    );
+    if (me && (me.admin || l.addedBy === me.name)) {
+      const cancel = el('button', 'quiet', l.reading ? 'Cancel' : 'Cancel the rest');
+      cancel.addEventListener('click', () => {
+        if (!send({ type: 'cancelList', listId: l.id })) notice('Not connected. Try again in a moment.');
+      });
+      li.append(cancel);
+    }
+    return li;
+  }));
+  if (focused) document.querySelector(`#lists li[data-id="${focused}"] button`)?.focus();
+}
 
 // The whole page accepts a drop, so a near miss does not open the file instead.
 const hasFiles = (e) => e.dataTransfer?.types.includes('Files');

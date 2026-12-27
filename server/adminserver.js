@@ -137,11 +137,15 @@ async function saveSettings(body) {
   const roomName = text(body.roomName, 60);
   const maxUploadGB = readUploadLimit(body.maxUploadGB);
   const maxHeight = Number(body.maxHeight);
+  const maxListVideos = Number(body.maxListVideos);
   if (!roomName) throw new HttpError(400, 'Give the room a name.');
+  if (!Number.isInteger(maxListVideos) || maxListVideos < 1 || maxListVideos > 500) {
+    throw new HttpError(400, 'Choose between 1 and 500 videos per YouTube playlist.');
+  }
   if (![720, 1080, 1440, 2160].includes(maxHeight)) throw new HttpError(400, 'Choose a video size from the list.');
   const address = readAddress(body.address, body.outsidePort);
   await changePorts(readPorts(body));
-  Object.assign(db.settings, { roomName, ...address, maxUploadGB, maxHeight });
+  Object.assign(db.settings, { roomName, ...address, maxUploadGB, maxHeight, maxListVideos });
   save();
 }
 

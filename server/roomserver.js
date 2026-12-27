@@ -168,8 +168,8 @@ async function route(req, res) {
   if (m && (method === 'GET' || method === 'HEAD')) return sendMedia(req, res, m[1], m[2]);
 
   if (pathname === '/api/youtube' && method === 'POST') {
-    addYoutube(user, (await readJson(req)).link);
-    return json(res, 200, {});
+    const { link, whole } = await readJson(req);
+    return json(res, 200, addYoutube(user, link, whole));
   }
   if (pathname === '/api/uploads' && method === 'POST') return json(res, 200, await beginUpload(user, await readJson(req)));
   m = /^\/api\/uploads\/([0-9a-f-]{36})$/.exec(pathname);

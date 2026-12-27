@@ -451,6 +451,7 @@ onSubmit('settings-form', async (form) => {
     address: form.address.value,
     maxUploadGB: form.maxUploadGB.value,
     maxHeight: form.maxHeight.value,
+    maxListVideos: form.maxListVideos.value,
     httpPort: form.httpPort.value,
     httpsPort: form.httpsPort.value,
     outsidePort: form.outsidePort.value,
